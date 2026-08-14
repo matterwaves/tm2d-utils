@@ -269,7 +269,14 @@ def read_stack_from_dfs(df_optics, df_particles, star_fpath, workspace, job_type
         workspace.open_remote()
         for mic_fpath_rel, df_mic in micrograph_groups.items():
             mic_fpath = os.path.join(workspace.root_dir, mic_fpath_rel)
-            mic = workspace.read_mrc_remote(mic_fpath)
+            try:
+                mic = workspace.read_mrc_remote(mic_fpath)
+            except FileNotFoundError:
+                print(f"warning: skipping missing micrograph {mic_fpath}")
+                continue
+            except OSError as exc:
+                print(f"warning: skipping unreadable micrograph {mic_fpath}: {exc}")
+                continue
             rln_coords_orig = df_mic[["rlnCoordinateX", "rlnCoordinateY"]].to_numpy()
             rln_angles = df_mic[["rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"]].to_numpy()
             rln_defocus_u = df_mic["rlnDefocusU"].to_numpy()

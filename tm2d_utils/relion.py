@@ -62,7 +62,7 @@ class RelionWorkspace:
             "username": self.remote_user,
         }
         if self.key_filename is not None:
-            connect_kwargs["key_filename"] = self.key_filename
+            connect_kwargs["key_filename"] = os.path.expanduser(self.key_filename)
         self._ssh.connect(**connect_kwargs)
 
         transport = self._ssh.get_transport()

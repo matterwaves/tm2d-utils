@@ -309,6 +309,9 @@ def parse_args():
     parser.add_argument("--diameter-A", type=float, default=su.DEFAULT_DIAMETER_A, help="Particle diameter in Angstroms for Crowther angular sampling; defaults to the coordinate-derived diameter.")
     parser.add_argument("--workspace-root", default=None)
     parser.add_argument("--workspace-root-is-remote", "--remote-is-true", dest="workspace_root_is_remote", type=su.parse_bool, default=None)
+    parser.add_argument("--remote-host", default=None)
+    parser.add_argument("--remote-user", default=None)
+    parser.add_argument("--remote-key-filename", default=None)
     parser.add_argument("--session-name", default=None)
     parser.add_argument("--session-laser-state", type=su.parse_bool, default=None)
     parser.add_argument("--session-job-type", default=None)
@@ -344,6 +347,9 @@ def main():
     args.model_type = su.resolve_arg(args.model_type, metadata, "model_type", su.DEFAULT_MODEL_TYPE)
     args.workspace_root = su.resolve_arg(args.workspace_root, metadata, "workspace_root", su.DEFAULT_WORKSPACE_ROOT)
     args.workspace_root_is_remote = su.resolve_arg(args.workspace_root_is_remote, metadata, "workspace_root_is_remote", su.DEFAULT_WORKSPACE_ROOT_IS_REMOTE)
+    args.remote_host = su.resolve_arg(args.remote_host, metadata, "remote_host", su.DEFAULT_REMOTE_HOST)
+    args.remote_user = su.resolve_arg(args.remote_user, metadata, "remote_user", su.DEFAULT_REMOTE_USER)
+    args.remote_key_filename = su.resolve_arg(args.remote_key_filename, metadata, "remote_key_filename", su.DEFAULT_REMOTE_KEY_FILENAME)
     args.session_name = su.resolve_arg(args.session_name, metadata, "session_name", su.DEFAULT_SESSION_NAME)
     args.session_laser_state = su.resolve_arg(args.session_laser_state, metadata, "session_laser_state", su.DEFAULT_SESSION_LASER_STATE)
     args.session_job_type = su.resolve_arg(args.session_job_type, metadata, "session_job_type", su.DEFAULT_SESSION_JOB_TYPE)
@@ -421,6 +427,9 @@ def main():
         "model_type": args.model_type,
         "workspace_root": args.workspace_root,
         "workspace_root_is_remote": args.workspace_root_is_remote,
+        "remote_host": args.remote_host,
+        "remote_user": args.remote_user,
+        "remote_key_filename": args.remote_key_filename,
         "session_name": args.session_name,
         "session_laser_state": args.session_laser_state,
         "session_job_type": args.session_job_type,

@@ -316,6 +316,7 @@ def parse_args():
     parser.add_argument("--ctf-astigmatism-angle", type=float, default=None, help="Override STAR astigmatism angle with a constant value in degrees.")
     parser.add_argument("--ctf-phase-shift", type=float, default=None, help="Override STAR phase shift with a constant value in degrees.")
     parser.add_argument("--search-res", type=float, default=3.0)
+    parser.add_argument("--symmetry", default=symmetry, help="Point-group symmetry used to generate the pose library (for example, C1 or C2).")
     parser.add_argument("--B-factor", type=float, default=B_factor_guess_0)
     parser.add_argument("--pdb-fpath", default=DEFAULT_PDB_FPATH, help="Path to the PDB used for atomic templates.")
     parser.add_argument("--devices", default=su.DEFAULT_DEVICES, help="Comma-separated vkdispatch device IDs for tm2d matching.")
@@ -357,7 +358,7 @@ def main():
     pose_lib, diameter, ang_step = make_pose_library(
         protein_coords=protein_coords,
         search_res=args.search_res,
-        symmetry=symmetry,
+        symmetry=args.symmetry,
         diameter_a=diameter_A,
     )
     print(f"pose library size: {len(pose_lib)} orientations, diameter: {diameter:.2f} A, angular step: {ang_step:.2f} deg")
@@ -390,6 +391,7 @@ def main():
         "B_factor": args.B_factor,
         "pdb_fpath": args.pdb_fpath,
         "search_res": args.search_res,
+        "symmetry": args.symmetry,
         "pose_library_size": int(len(pose_lib)),
         "devices": device_ids,
         "density_helper_fpath": args.density_helper_fpath,
