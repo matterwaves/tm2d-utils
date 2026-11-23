@@ -170,7 +170,7 @@ def build_ctf_grid_for_particle(row, base_ctf_params, args):
     return ctf_params, dynamic_values, grid_summary
 
 
-def run_single_particle_refinement(image, image_shape, pose_lib, template, ctf_params, dynamic_values, args):
+def run_single_particle_refinement(image, image_shape, pose_lib, template, ctf_params, dynamic_values, args, weights=None):
     ctf_set = tm2d.make_ctf_set(ctf_params, **dynamic_values)
     param_set = tm2d.make_param_set(
         ctf_set,
@@ -185,6 +185,7 @@ def run_single_particle_refinement(image, image_shape, pose_lib, template, ctf_p
         ctf_params=ctf_params,
         template_batch_size=int(args.template_batch_size),
         enable_progress_bar=False,
+        weights=weights,
     )
     mip = results.get_mip()[0]
     best_index_array = results.get_best_index_array()[0]
@@ -215,8 +216,8 @@ def run_single_particle_refinement(image, image_shape, pose_lib, template, ctf_p
         "tmRefineMip": float(mip[best_pixel]),
         "tmRefinePeakX": peak_x,
         "tmRefinePeakY": peak_y,
-        "tmRefinePeakOffsetX": float(peak_x - image_shape[1] / 2.0),
-        "tmRefinePeakOffsetY": float(peak_y - image_shape[0] / 2.0),
+        "tmRefinePeakOffsetX": float(peak_x - (image_shape[1] // 2)),
+        "tmRefinePeakOffsetY": float(peak_y - (image_shape[0] // 2)),
         "tmRefinePixelSize": float(args.pixel_size),
         "tmRefineBFactor": float(args.B_factor),
         "tmRefineParamIndex": param_index,
@@ -457,7 +458,8 @@ def main():
             print(f"skipping STAR row {star_index}: {error_msg}")
             continue
 
-        result = run_single_particle_refinement(image, image_shape, pose_lib, template, ctf_params, dynamic_values, args)
+        weights = stack.whitening_weights([stack_index], tuple(image_shape))   # P from the whole micrograph
+        result = run_single_particle_refinement(image, image_shape, pose_lib, template, ctf_params, dynamic_values, args, weights=weights)
         result.update(
             {
                 "star_index": star_index,

@@ -112,13 +112,84 @@ def apply_fourier_filt2d(im: np.ndarray, filt2d: np.ndarray):
     im_filt = np.real(np.fft.ifft2(np.fft.ifftshift(im_ft_filt)))
     return im_filt
 
+def default_num_freq_bins(shape: tuple) -> int:
+    """Radial bins out to the corner of Fourier space, ~1 per Fourier-pixel spacing: (max(H, W)//2 + 1) * sqrt(2) + 1,
+    as cisTEM (Compute1DPowerSpectrumCurve) and Leopard-EM (torch_fourier_filter.whitening) use."""
+    return int((max(shape) // 2 + 1) * np.sqrt(2) + 1)
+
+def radial_profile(arr2d: np.ndarray, srad: np.ndarray, nbins: int, valid: np.ndarray | None = None,
+                   s_max: float | None = None, min_weight: float = 0.5):
+    """Radial average of arr2d on nbins equally spaced radii 0..s_max (default: max of srad).
+
+    Each sample is split between its two nearest bins by linear interpolation ("splatting", as cisTEM and
+    torch-fourier-filter do), so every bin is a smooth weighted average rather than a hard annulus. Bins with less
+    than min_weight total weight (too few samples, e.g. near DC) are filled by interpolating between their
+    neighbours instead of being left at 0. valid: mask of samples to use (e.g. exclude DC).
+    Returns (radii, profile)."""
+    srad = np.asarray(srad, float)
+    v = np.asarray(arr2d, float)
+    if valid is not None:
+        srad, v = srad[valid], v[valid]
+    srad, v = srad.ravel(), v.ravel()
+    if s_max is None:
+        s_max = float(srad.max())
+    s_ax = np.linspace(0.0, s_max, int(nbins))
+    x = srad / (s_ax[1] - s_ax[0])
+    i0 = np.clip(np.floor(x).astype(np.int64), 0, nbins - 2)
+    f = np.clip(x - i0, 0.0, 1.0)
+    sums = np.bincount(i0, weights=(1 - f) * v, minlength=nbins) + np.bincount(i0 + 1, weights=f * v, minlength=nbins)
+    wts = np.bincount(i0, weights=1 - f, minlength=nbins) + np.bincount(i0 + 1, weights=f, minlength=nbins)
+    good = wts >= min_weight
+    if not np.any(good):
+        raise ValueError("no radial bin has enough samples")
+    profile = np.interp(s_ax, s_ax[good], sums[good] / wts[good])
+    return s_ax, profile
+
+def radial_psd(im: np.ndarray, pixel_size: float | None = None, nbins: int | None = None):
+    """1D noise power spectrum of an image: P(s) = radial average of |fft2(im - mean)|^2 / N, DC excluded.
+
+    s is in 1/A if pixel_size is given, else cycles/pixel. P per Fourier pixel in these units does not depend on the
+    image size, so a micrograph's P can be evaluated on any box cut from it (weights_from_radial_psd).
+    Returns (s, P)."""
+    im = np.asarray(im, float)
+    pix = 1.0 if pixel_size is None else float(pixel_size)
+    psd2d = np.abs(np.fft.fft2(im - im.mean())) ** 2 / im.size
+    srad = np.sqrt(np.fft.fftfreq(im.shape[0], d=pix)[:, None] ** 2 + np.fft.fftfreq(im.shape[1], d=pix)[None, :] ** 2)
+    nbins = default_num_freq_bins(im.shape) if nbins is None else int(nbins)
+    return radial_profile(psd2d, srad, nbins, valid=srad > 0)
+
+def radial_weights_from_psd(s: np.ndarray, psd1d: np.ndarray, pixel_size: float | None = None, eps: float = 1e-10,
+                            cuton_start: float = 0.0, cuton_end: float = 0.0):
+    """tm2d.RadialWeights w = 1 / P from a 1D spectrum (radial_psd) on its own uniform s grid; s in 1/A if
+    pixel_size is given (then converted to cycles/pixel), else cycles/pixel. Optional raised-cosine low-frequency
+    taper (cuton_start..cuton_end, 1/A) multiplies w."""
+    import tm2d
+    s = np.asarray(s, float)
+    if len(s) < 2 or s[0] != 0 or not np.allclose(np.diff(s), s[1] - s[0], rtol=1e-6, atol=0):
+        raise ValueError("s must be a uniform grid starting at 0 (as radial_psd returns); resample the spectrum first")
+    pix = 1.0 if pixel_size is None else float(pixel_size)
+    w = 1.0 / np.maximum(np.asarray(psd1d, float), eps)
+    if cuton_end > 0 or cuton_start > 0:
+        if pixel_size is None:
+            raise ValueError("a taper in 1/A needs pixel_size")
+        s_nyq = 0.5 / pix
+        w = w * raised_cosine_taper(s, s_nyq, cuton_start / s_nyq, cuton_end / s_nyq)
+    return tm2d.RadialWeights(w, (s[1] - s[0]) * pix)
+
+def weights_from_radial_psd(s: np.ndarray, psd1d: np.ndarray, shape: tuple, pixel_size: float | None = None,
+                            eps: float = 1e-10, cuton_start: float = 0.0, cuton_end: float = 0.0):
+    """Whitening weights w = 1/P on the rfft2 half-plane (H, W//2+1), unshifted, of an (H, W) image, from a 1D
+    spectrum (radial_psd), e.g. measured on the whole micrograph the box was cut from: radial_weights_from_psd
+    evaluated on the grid (DC and Nyquist lines 0)."""
+    return radial_weights_from_psd(s, psd1d, pixel_size, eps, cuton_start, cuton_end).evaluate(tuple(shape))
+
 def build_whitening_filter(
     psd2d: np.ndarray,
     image_pixel_size: float | None = None,
-    nfreq: int = 1024, # # freq bins in 1d averaging mode
+    nfreq: int | None = None, # freq bins in 1d mode; None: ~1 per Fourier-pixel spacing (cisTEM / Leopard-EM)
     eps: float = 1e-10, # helps numerics
     r0_frac: float = 0.0,
-    r1_frac: float = 2e-2,
+    r1_frac: float = 0.0, # no low-frequency taper by default (cisTEM / Leopard-EM zero only DC)
     mode: str = '1d',
     double_whiten: bool = False,
 ):
@@ -140,11 +211,16 @@ def build_whitening_filter(
     if mode == '2d':
         psd_map = psd2d
     elif mode == '1d':
-        _, _, psd_map = azimuthal_average_from_radius(psd2d, srad, nfreq)
+        nbins = default_num_freq_bins(psd2d.shape) if nfreq is None else int(nfreq)
+        s_ax, psd1d = radial_profile(psd2d, srad, nbins, valid=srad > 0)   # DC excluded
+        psd_map = np.interp(srad, s_ax, psd1d)
+    else:
+        raise ValueError(f"mode must be '1d' or '2d', not {mode!r}")
 
     taper = raised_cosine_taper(srad, s_nyq, r0_frac, r1_frac)
     base = np.maximum(psd_map, eps)
     filt = taper / (base if double_whiten else np.sqrt(base))
+    filt[srad == 0] = 0.0   # DC zeroed whatever the taper (cisTEM / Leopard-EM)
     return filt
 
 def high_pass_filter_image(
@@ -180,10 +256,10 @@ def low_pass_filter_image(
 def whiten_image(
     im: np.ndarray,
     pixel_size: float | None = None,
-    nfreq: int = 1024,
+    nfreq: int | None = None,
     eps: float = 1e-10,
     cuton_start: float = 0.0, # [1/A]
-    cuton_end: float = 0.02, # [1/A]
+    cuton_end: float = 0.0, # [1/A]; 0 = no low-frequency taper (cisTEM / Leopard-EM zero only DC)
     mode: str = '1d',
     double_whiten: bool = False,
     return_filter: bool = False,
@@ -204,6 +280,52 @@ def whiten_image(
         return filt2d
     im_filt = apply_fourier_filt2d(im, filt2d)
     return (im_filt, filt2d) if return_filter else im_filt
+
+def whitening_radial_weights(
+    im: np.ndarray,
+    pixel_size: float | None = None,
+    nfreq: int | None = None,
+    eps: float = 1e-10,
+    cuton_start: float = 0.0, # [1/A]
+    cuton_end: float = 0.0, # [1/A]; 0 = no taper
+):
+    """tm2d.RadialWeights w = 1/P for tm2d.ComparatorCrossCorrelation (plan.set_data(micrographs, weights)),
+    estimated from the image itself: P is the radially averaged |fft2(im - mean)|^2 / N (radial_psd), the
+    normalization under which the comparator's scores have unit variance. For a stack (N, H, W), one table per
+    image. The comparator applies w once to the image and normalizes each template by its w-weighted norm, the same
+    as whitening both image and template by 1/sqrt(P) (cisTEM, Leopard-EM). Pass the *unfiltered* image.
+    For boxes cut from a micrograph, prefer ParticleStack.whitening_weights (the whole micrograph's spectrum).
+    An optional raised-cosine low-frequency taper (cuton_start..cuton_end, 1/A; needs pixel_size) multiplies w."""
+    import tm2d
+    im = np.asarray(im, dtype=float)
+    if im.ndim == 3:
+        each = [whitening_radial_weights(m, pixel_size, nfreq, eps, cuton_start, cuton_end) for m in im]
+        return tm2d.RadialWeights(np.stack([e.values for e in each]), each[0].ds)
+    assert im.ndim == 2, "im must be (H, W) or (N, H, W)"
+    s, psd1d = radial_psd(im, pixel_size, nfreq)
+    return radial_weights_from_psd(s, psd1d, pixel_size, eps, cuton_start, cuton_end)
+
+def whitening_weights(
+    im: np.ndarray,
+    pixel_size: float | None = None,
+    nfreq: int | None = None,
+    eps: float = 1e-10,
+    cuton_start: float = 0.0, # [1/A]
+    cuton_end: float = 0.0, # [1/A]; 0 = no taper
+):
+    """whitening_radial_weights evaluated on the rfft2 half-plane: (H, W//2+1), or (N, H, W//2+1) for a stack.
+    The 2-D form, for ComparatorCrossCorrelation(..., norm_method="lag_grid") or for combining with 2-D filters."""
+    im = np.asarray(im, dtype=float)
+    rw = whitening_radial_weights(im, pixel_size, nfreq, eps, cuton_start, cuton_end)
+    if im.ndim == 3:
+        return rw.evaluate(im.shape[1:], im.shape[0])
+    return rw.evaluate(im.shape)
+
+def rfft_half_plane(filt2d_shifted: np.ndarray) -> np.ndarray:
+    """An fftshifted full-plane filter (e.g. get_hpf / get_lpf) as the unshifted rfft2 half-plane, to multiply
+    whitening_weights with."""
+    filt2d_shifted = np.asarray(filt2d_shifted)
+    return np.fft.ifftshift(filt2d_shifted)[:, :filt2d_shifted.shape[1] // 2 + 1]
 
 def read_pixel(
         buff: Buff[c64],

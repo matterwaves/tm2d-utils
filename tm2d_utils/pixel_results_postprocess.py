@@ -2,8 +2,9 @@ import numpy as np
 import tm2d
 
 def get_pixel_z_scores(results: tm2d.ResultsPixel):
+    # the per-pixel sums are weighted by the rotation weights (if any): divide by their total, not the count
     mip = results.get_mip()
-    count = results.get_templates_count()
+    count = results.get_total_weight()
     sum_cross = results.get_sum_cross()
     sum2_cross = results.get_sum2_cross()
 
@@ -36,9 +37,9 @@ def get_locations_and_indices_of_best_match(results: tm2d.ResultsPixel, optimize
 
     for i in range(results.micrograph_count):
         if optimize_by == 'mip':
-            location_of_best_match.append(np.unravel_index(np.argmax(mip[i]), mip.shape[1:]))
+            location_of_best_match.append(np.unravel_index(np.nanargmax(mip[i]), mip.shape[1:]))
         elif optimize_by == 'z_score':
-            location_of_best_match.append(np.unravel_index(np.argmax(z_scores[i]), z_scores.shape[1:]))
+            location_of_best_match.append(np.unravel_index(np.nanargmax(z_scores[i]), z_scores.shape[1:]))
         else:
             raise ValueError("Invalid optimize_by value. Must be 'mip' or 'z_score'.")
 

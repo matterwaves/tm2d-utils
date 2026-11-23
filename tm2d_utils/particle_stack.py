@@ -5,6 +5,7 @@ import numpy as np
 import pandas as pd
 
 from . import optics_functions
+from . import whitener
 
 
 
@@ -80,8 +81,10 @@ class ParticleStack:
         mag_matrix: list | None = None, # gets overriden by rln_optics_df
         rln_odd_zernike: list | None = None,
         rln_even_zernike: list | None = None,
+        mic_psd: dict | None = None, # mic_fpath -> (s [1/A], P(s)) of the whole micrograph (whitener.radial_psd)
     ):
         self.im_orig = list(im_orig) # archived
+        self.mic_psd = {} if mic_psd is None else dict(mic_psd)
         self.pixel_size_orig = pixel_size_orig # archived
         self.Cs_nom_mm = Cs_nom_mm
         self.HT = HT
@@ -144,10 +147,10 @@ class ParticleStack:
         )
         odd_zernike += differential_odd_zernike
 
-        m00 = optics_data["rlnMagMatrix_00"] if "rlnMagMatrix_00" in optics_data else 1.0
-        m01 = optics_data["rlnMagMatrix_01"] if "rlnMagMatrix_01" in optics_data else 0.0
-        m10 = optics_data["rlnMagMatrix_10"] if "rlnMagMatrix_10" in optics_data else 0.0
-        m11 = optics_data["rlnMagMatrix_11"] if "rlnMagMatrix_11" in optics_data else 1.0
+        m00 = optics_data["rlnMagMat00"] if "rlnMagMat00" in optics_data else 1.0
+        m01 = optics_data["rlnMagMat01"] if "rlnMagMat01" in optics_data else 0.0
+        m10 = optics_data["rlnMagMat10"] if "rlnMagMat10" in optics_data else 0.0
+        m11 = optics_data["rlnMagMat11"] if "rlnMagMat11" in optics_data else 1.0
         mag_matrix = np.array([[m00, m01], [m10, m11]])
 
         even_zernike = parse_rln_vector(optics_data["rlnEvenZernike"]) if "rlnEvenZernike" in optics_data else np.zeros(9)
@@ -227,8 +230,38 @@ class ParticleStack:
             [self.mag_matrix[i] for i in particle_inds],
             [self.rln_odd_zernike[i] for i in particle_inds],
             [self.rln_even_zernike[i] for i in particle_inds],
+            mic_psd={self.mic_fpath[i]: self.mic_psd[self.mic_fpath[i]] for i in particle_inds if self.mic_fpath[i] in self.mic_psd},
         )
         return substack
+
+    def whitening_weights(self, particle_inds, shape, extra_white_var: float = 0.0):
+        """tm2d.RadialWeights, one table per particle, for boxes of size `shape` (see below)."""
+        import tm2d
+        tables = self._whitening_tables(particle_inds, shape, extra_white_var)
+        return tm2d.RadialWeights(np.stack([t.values for t in tables]), tables[0].ds)
+
+    def _whitening_tables(self, particle_inds, shape, extra_white_var: float = 0.0):
+        """Whitening weights w = 1/P (rfft2 half-plane of an (H, W) = shape box, one set per particle) for
+        tm2d.ComparatorCrossCorrelation, from the noise spectrum of each particle's whole micrograph, as cisTEM and
+        Leopard-EM estimate it. A particle without a stored micrograph spectrum falls back to an estimate from its
+        own box. extra_white_var: variance of white noise added to the boxes (adds to P)."""
+        out = []
+        for i in particle_inds:
+            psd = self.mic_psd.get(self.mic_fpath[i])
+            if psd is None:
+                warned = self.__dict__.setdefault("_psd_warned", set())
+                if self.mic_fpath[i] not in warned:     # once per micrograph, not per particle and call
+                    warned.add(self.mic_fpath[i])
+                    print(f"warning: no spectrum for micrograph {self.mic_fpath[i]}; estimating P from each particle's box")
+                box = np.asarray(self.im_orig[i], float)
+                r0 = box.shape[0] // 2 - shape[0] // 2
+                c0 = box.shape[1] // 2 - shape[1] // 2
+                psd = whitener.radial_psd(box[r0:r0 + shape[0], c0:c0 + shape[1]], self.pixel_size_orig)
+            s, p = psd
+            out.append(whitener.radial_weights_from_psd(s, np.asarray(p) + extra_white_var, self.pixel_size_orig))
+        if len({t.ds for t in out}) != 1 or len({t.values.shape for t in out}) != 1:
+            raise ValueError("particles' micrograph spectra differ in sampling; build weights per micrograph")
+        return out
     
     def __len__(self):
         return len(self.im_orig)
@@ -277,6 +310,9 @@ def read_stack_from_dfs(df_optics, df_particles, star_fpath, workspace, job_type
             except OSError as exc:
                 print(f"warning: skipping unreadable micrograph {mic_fpath}: {exc}")
                 continue
+            # noise spectrum of the whole micrograph, for whitening the particle boxes (cisTEM / Leopard-EM use the
+            # whole image, not the box; the box's own estimate is noisy and contains the particle)
+            stack.mic_psd[mic_fpath] = whitener.radial_psd(np.asarray(mic, dtype=np.float64), pixel_size)
             rln_coords_orig = df_mic[["rlnCoordinateX", "rlnCoordinateY"]].to_numpy()
             rln_angles = df_mic[["rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"]].to_numpy()
             rln_defocus_u = df_mic["rlnDefocusU"].to_numpy()

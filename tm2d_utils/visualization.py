@@ -25,9 +25,9 @@ def imshow_with_cbar(
         fig, ax = make_default_fig(figsize=figsize)
 
     if vmin == None:
-        vmin = data.min()
+        vmin = np.nanmin(data)
     if vmax == None:
-        vmax = data.max()
+        vmax = np.nanmax(data)
     
     if vcenter is not None:
         if deltav == None:

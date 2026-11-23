@@ -42,27 +42,25 @@ OUTCOL = {
 write_csv = su.write_csv
 
 
-def apply_spectral_filters(image, pixel_size, args):
-    image = np.asarray(image, dtype=np.float32)
+def spectral_weight_filter(image_shape, pixel_size, args):
+    """The optional high-/low-pass filters as one rfft2 half-plane filter (None if neither is set). It multiplies
+    the whitening weights, so it acts on the image and enters the template normalization (see
+    script_tm2d.tm2d_whitening_weights) instead of being applied to the image alone."""
+    filt = None
     if args.high_pass_cuton_start is not None or args.high_pass_cuton_end is not None:
         if args.high_pass_cuton_start is None or args.high_pass_cuton_end is None:
             raise ValueError("Pass both --high-pass-cuton-start and --high-pass-cuton-end")
-        image = whitener.high_pass_filter_image(
-            image,
-            pixel_size=float(pixel_size),
-            cuton_start=float(args.high_pass_cuton_start),
-            cuton_end=float(args.high_pass_cuton_end),
-        ).astype(np.float32, copy=False)
+        filt = whitener.rfft_half_plane(whitener.get_hpf(
+            tuple(image_shape), float(pixel_size),
+            cuton_start=float(args.high_pass_cuton_start), cuton_end=float(args.high_pass_cuton_end)))
     if args.low_pass_cuton_start is not None or args.low_pass_cuton_end is not None:
         if args.low_pass_cuton_start is None or args.low_pass_cuton_end is None:
             raise ValueError("Pass both --low-pass-cuton-start and --low-pass-cuton-end")
-        image = whitener.low_pass_filter_image(
-            image,
-            pixel_size=float(pixel_size),
-            cuton_start=float(args.low_pass_cuton_start),
-            cuton_end=float(args.low_pass_cuton_end),
-        ).astype(np.float32, copy=False)
-    return image
+        lpf = whitener.rfft_half_plane(whitener.get_lpf(
+            tuple(image_shape), float(pixel_size),
+            cuton_start=float(args.low_pass_cuton_start), cuton_end=float(args.low_pass_cuton_end)))
+        filt = lpf if filt is None else filt * lpf
+    return filt
 
 
 def build_ctf_grid(row, base_ctf_params, args):
@@ -334,10 +332,10 @@ def main():
         image, error_msg = st.preprocess_image_for_tm2d(stack.im_orig[stack_index], image_shape, image_shape, 0, float(args.pixel_size), False, None)
         if error_msg is not None:
             continue
-        image = apply_spectral_filters(image, float(args.pixel_size), args)
+        weight_filter = spectral_weight_filter(np.shape(image), float(args.pixel_size), args)
         pose = np.asarray([row[INCOL["angle_rot"]], row[INCOL["angle_tilt"]], row[INCOL["angle_psi"]]], dtype=float)
         ctf_params, dynamic_values, defocus_values, phase_values, center_defocus, center_phase = build_ctf_grid(row, base_ctf_params, args)
-        z_grid, mip_grid, param_index, defocus, phase, ctf_set = st.run_single_pose_ctf_param_search(image, image_shape, pose, template, ctf_params, dynamic_values, args.pixel_size, args.template_batch_size, output_radius=args.output_radius, progress=False)
+        z_grid, mip_grid, param_index, defocus, phase, ctf_set = st.run_single_pose_ctf_param_search(image, image_shape, pose, template, ctf_params, dynamic_values, args.pixel_size, args.template_batch_size, output_radius=args.output_radius, progress=False, weight_filter=weight_filter, weights=stack.whitening_weights([stack_index], tuple(image_shape)))
         z_flat = np.asarray(z_grid, dtype=float).ravel()
         mip_flat = np.asarray(mip_grid, dtype=float).ravel()
         best_flat = int(np.nanargmax(z_flat))

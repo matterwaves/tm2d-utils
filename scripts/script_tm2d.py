@@ -134,8 +134,10 @@ def build_tm2d_input_batch(
         good_rel_inds.append(p_rel_ind)
 
     if not ims_in:
-        return None, []
-    return np.asarray(ims_in), good_rel_inds
+        return None, None, []
+    # whitening weights from each particle's whole micrograph (not from the box)
+    weights = mic_stack.whitening_weights(good_rel_inds, tuple(crop_shape), extra_white_var=white_noise_var)
+    return np.asarray(ims_in), weights, good_rel_inds
 
 
 def preprocess_image_for_tm2d(
@@ -163,20 +165,30 @@ def preprocess_image_for_tm2d(
     if white_noise_var > 0:
         curr_im += np.random.normal(0, np.sqrt(white_noise_var), curr_im.shape)
 
-    curr_im -= np.mean(curr_im)
+    # No filtering here: whitening is done by the comparator (run_tm2d_pixels passes w = 1/P), which applies it to
+    # both image and template and normalizes each template by its whitened norm (as cisTEM / Leopard-EM do).
     if do_hpf:
-        whitening_filter = tu.whiten_image(curr_im, pixel_size=pixel_size, double_whiten=False, return_filter_only=True)
-        high_pass_filter = tu.get_hpf(curr_im.shape, pixel_size, cuton_start=hpf_cuton_bounds[0], cuton_end=hpf_cuton_bounds[1])
-        combined_filter = whitening_filter * high_pass_filter
-        curr_im = tu.apply_fourier_filt2d(curr_im, combined_filter)
-        curr_im /= np.std(curr_im)
-        curr_im = tu.apply_fourier_filt2d(curr_im, combined_filter)
-    else:
-        curr_im, whitening_filter = tu.whiten_image(curr_im, pixel_size=pixel_size, double_whiten=False, return_filter=True)
-        curr_im /= np.std(curr_im)
-        curr_im = tu.apply_fourier_filt2d(curr_im, whitening_filter)
+        raise ValueError("do_hpf is no longer applied to the image; pass weight_filter=tu.rfft_half_plane(tu.get_hpf(...)) "
+                         "to run_tm2d_pixels so the filter enters the template normalization too")
+    curr_im -= np.mean(curr_im)
 
     return np.asarray(curr_im), None
+
+
+def tm2d_whitening_weights(micrographs, weight_filter=None, weights=None):
+    """(weights, norm_method) for tm2d.ComparatorCrossCorrelation. weights: w already estimated, preferably from the
+    whole micrograph (ParticleStack.whitening_weights -> tm2d.RadialWeights); None estimates w = 1/P from each image
+    (tu.whitening_radial_weights). Radial weights use the fused template norms. An extra 2-D filter on the rfft2
+    half-plane (e.g. tu.rfft_half_plane(tu.get_hpf(...))) multiplies w once and needs the lag-grid norms: the score's
+    numerator is then sum conj(T) Y f / P and the template norm uses f / P too."""
+    micrographs = np.asarray(micrographs, dtype=float)
+    if weights is None:
+        weights = tu.whitening_radial_weights(micrographs)
+    if weight_filter is None:
+        return weights, "fused"
+    if isinstance(weights, tm2d.RadialWeights):
+        weights = weights.evaluate(micrographs.shape[1:], micrographs.shape[0])
+    return weights * np.asarray(weight_filter), "lag_grid"
 
 
 def run_tm2d_pixels(
@@ -186,11 +198,15 @@ def run_tm2d_pixels(
     ctf_params,
     template_batch_size,
     enable_progress_bar,
+    weight_filter=None,
+    weights=None,
 ):
     results = tm2d.ResultsPixel(micrographs.shape)
+    weights, norm_method = tm2d_whitening_weights(micrographs, weight_filter, weights)
     comparator = tm2d.ComparatorCrossCorrelation(
         shape=micrographs.shape,
         template_shape=template.get_shape(),
+        norm_method=norm_method,
     )
     plan = tm2d.Plan(
         template=template,
@@ -200,7 +216,7 @@ def run_tm2d_pixels(
         template_batch_size=template_batch_size,
         enable_rotation_weights=param_set.rotations_weights is not None,
     )
-    plan.set_data(micrographs)
+    plan.set_data(micrographs, weights=weights)
     plan.run(param_set, enable_progress_bar=enable_progress_bar)
     return results
 
@@ -441,7 +457,7 @@ def run_pixel_size_candidate(
             print(f"...... defocus {ctf_params.defocus:.2f} A, offset {defocus_offset:+.2f} A, lpp {ctf_params.lpp:.2f} deg")
 
             for b_ind, p_rel_inds in enumerate(get_particle_batches(len(mic_abs_inds), max_batch_size=batch_size), start=1):
-                mics_in, good_rel_inds = build_tm2d_input_batch(
+                mics_in, weights_in, good_rel_inds = build_tm2d_input_batch(
                     mic_stack,
                     particle_rel_inds=p_rel_inds,
                     expected_shape=tuple(image_shape),
@@ -463,6 +479,7 @@ def run_pixel_size_candidate(
                 )
                 results = run_tm2d_pixels(
                     micrographs=mics_in,
+                    weights=weights_in,
                     param_set=param_set,
                     template=template,
                     ctf_params=ctf_params,
@@ -475,7 +492,7 @@ def run_pixel_size_candidate(
                 z_score = tu.get_pixel_z_scores(results)
 
                 for particle_batch_ind, p_rel_ind in enumerate(good_rel_inds):
-                    best_pixel = np.unravel_index(np.argmax(z_score[particle_batch_ind]), z_score.shape[1:])
+                    best_pixel = np.unravel_index(np.nanargmax(z_score[particle_batch_ind]), z_score.shape[1:])
                     best_params_index = int(best_index_array[particle_batch_ind][best_pixel])
                     if best_params_index < 0 or best_params_index >= len(pose_lib):
                         print(f"warning: skipping particle with invalid TM2D parameter index {best_params_index} (valid range 0..{len(pose_lib) - 1})")
@@ -636,8 +653,8 @@ def tm_result_row_from_pixel_best(
         "tmMip": float(mip_value),
         "tmPeakX": peak_x,
         "tmPeakY": peak_y,
-        "tmPeakOffsetX": float(peak_x - image_shape[1] / 2.0),
-        "tmPeakOffsetY": float(peak_y - image_shape[0] / 2.0),
+        "tmPeakOffsetX": float(peak_x - (image_shape[1] // 2)),
+        "tmPeakOffsetY": float(peak_y - (image_shape[0] // 2)),
         "tmPixelSize": float(best_values.get("pixel_size", np.nan)),
         "tmBFactor": float(ctf_params.B),
         "tmParamIndex": int(param_index),
@@ -672,7 +689,7 @@ def run_pixel_pose_search(
         )
 
         for batch_number, p_rel_inds in enumerate(get_particle_batches(len(mic_abs_inds), max_batch_size=args.batch_size), start=1):
-            mics_in, good_rel_inds = build_tm2d_input_batch(
+            mics_in, weights_in, good_rel_inds = build_tm2d_input_batch(
                 mic_stack,
                 particle_rel_inds=p_rel_inds,
                 expected_shape=tuple(image_shape),
@@ -689,6 +706,7 @@ def run_pixel_pose_search(
 
             results = run_tm2d_pixels(
                 micrographs=mics_in,
+                weights=weights_in,
                 param_set=param_set,
                 template=template,
                 ctf_params=ctf_params,
@@ -817,11 +835,14 @@ def make_centered_range(center, half_width, step):
     return np.asarray(sorted(np.unique(np.round(values, 6))), dtype=float)
 
 
-def run_single_pose_ctf_param_search(image, image_shape, pose, template, ctf_params, dynamic_values, pixel_size, template_batch_size, output_radius=None, progress=False):
+def run_single_pose_ctf_param_search(image, image_shape, pose, template, ctf_params, dynamic_values, pixel_size, template_batch_size, output_radius=None, progress=False, weight_filter=None, weights=None):
     ctf_set = tm2d.make_ctf_set(ctf_params, **dynamic_values)
     param_set = tm2d.make_param_set(ctf_set, rotations=np.asarray([pose], dtype=float), pixel_sizes=np.array([float(pixel_size)]))
     results = tm2d.ResultsParam(1, param_set.get_total_count(), output_radius=output_radius)
-    comparator = tm2d.ComparatorCrossCorrelation(shape=(1, *image_shape), template_shape=template.get_shape())
+    image_stack = np.asarray([image], dtype=np.float32)
+    weights, norm_method = tm2d_whitening_weights(image_stack, weight_filter, weights)
+    comparator = tm2d.ComparatorCrossCorrelation(shape=(1, *image_shape), template_shape=template.get_shape(),
+                                                 norm_method=norm_method)
     plan = tm2d.Plan(
         template=template,
         comparator=comparator,
@@ -831,7 +852,7 @@ def run_single_pose_ctf_param_search(image, image_shape, pose, template, ctf_par
         output_radius=output_radius,
         enable_rotation_weights=False,
     )
-    plan.set_data(np.asarray([image], dtype=np.float32))
+    plan.set_data(image_stack, weights=weights)
     plan.run(param_set, enable_progress_bar=progress)
     z_values = np.squeeze(results.get_zscore_list(param_set))
     mip_values = np.squeeze(results.get_mip_list(param_set))

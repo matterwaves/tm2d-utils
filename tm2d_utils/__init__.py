@@ -19,7 +19,7 @@ from .rotation_matrices import get_cisTEM_rotation_matrix
 
 from .fftshift_util import fftshift
 
-from .whitener import whiten_image, whiten_buffer, high_pass_filter_image, get_hpf, low_pass_filter_image, get_lpf, apply_fourier_filt2d
+from .whitener import whiten_image, whitening_weights, whitening_radial_weights, radial_weights_from_psd, radial_psd, weights_from_radial_psd, rfft_half_plane, whiten_buffer, high_pass_filter_image, get_hpf, low_pass_filter_image, get_lpf, apply_fourier_filt2d
 
 from .pixel_results_postprocess import get_pixel_z_scores, get_pixel_z_scores_deconstructed, get_locations_and_indices_of_best_match
 
@@ -69,6 +69,12 @@ __all__ = (
     "get_cisTEM_rotation_matrix",
     "fftshift",
     "whiten_image",
+    "whitening_weights",
+    "whitening_radial_weights",
+    "radial_weights_from_psd",
+    "radial_psd",
+    "weights_from_radial_psd",
+    "rfft_half_plane",
     "whiten_buffer",
     "high_pass_filter_image",
     "get_hpf",

@@ -3,6 +3,11 @@ import numpy as np
 
 from .file_loading import DensityData
 
+def _norm_method(weights):
+    """'fused' for radial weights (tm2d.RadialWeights) or none; 'lag_grid' for any 2-D array-like."""
+    return "fused" if weights is None or isinstance(weights, tm2d.RadialWeights) else "lag_grid"
+
+
 def run_tm2d_atomic_pixels(
                         micrographs: np.ndarray,
                         param_set: tm2d.ParamSet,
@@ -10,7 +15,8 @@ def run_tm2d_atomic_pixels(
                         atomic_coords: np.ndarray,
                         template_batch_size: int = 4,
                         output_radius: int = None,
-                        enable_progress_bar: bool = False):
+                        enable_progress_bar: bool = False,
+                        weights: np.ndarray = None):
 
     assert micrographs.ndim == 3, "Micrographs must be a 3D array (num_micrographs, height, width)."
     assert len(template_box_size) == 2, "Template box size must be a tuple of two integers (height, width)."
@@ -25,7 +31,8 @@ def run_tm2d_atomic_pixels(
         ),
         comparator=tm2d.ComparatorCrossCorrelation(
             shape=micrographs.shape,
-            template_shape=template_box_size
+            template_shape=template_box_size,
+            norm_method=_norm_method(weights)
         ),
         results=results,
         ctf_params=param_set.ctf_set.ctf_params,
@@ -34,7 +41,7 @@ def run_tm2d_atomic_pixels(
         enable_rotation_weights=param_set.rotations_weights is not None
     )
 
-    plan.set_data(micrographs)
+    plan.set_data(micrographs, weights=weights)   # weights: e.g. tm2d_utils.whitening_radial_weights(micrographs); 2-D arrays use the lag-grid norms
 
     plan.run(param_set, enable_progress_bar=enable_progress_bar)
 
@@ -47,7 +54,8 @@ def run_tm2d_atomic_params(
                         atomic_coords: np.ndarray,
                         template_batch_size: int = 4,
                         output_radius: int = None,
-                        enable_progress_bar: bool = False):
+                        enable_progress_bar: bool = False,
+                        weights: np.ndarray = None):
 
     assert micrographs.ndim == 3, "Micrographs must be a 3D array (num_micrographs, height, width)."
     assert len(template_box_size) == 2, "Template box size must be a tuple of two integers (height, width)."
@@ -62,7 +70,8 @@ def run_tm2d_atomic_params(
         ),
         comparator=tm2d.ComparatorCrossCorrelation(
             shape=micrographs.shape,
-            template_shape=template_box_size
+            template_shape=template_box_size,
+            norm_method=_norm_method(weights)
         ),
         results=results,
         ctf_params=param_set.ctf_set.ctf_params,
@@ -71,7 +80,7 @@ def run_tm2d_atomic_params(
         enable_rotation_weights=param_set.rotations_weights is not None
     )
 
-    plan.set_data(micrographs)
+    plan.set_data(micrographs, weights=weights)   # weights: e.g. tm2d_utils.whitening_radial_weights(micrographs); 2-D arrays use the lag-grid norms
 
     plan.run(param_set, enable_progress_bar=enable_progress_bar)
 
@@ -83,7 +92,8 @@ def run_tm2d_density_pixels(
                         density: DensityData,
                         template_batch_size: int = 4,
                         output_radius: int = None,
-                        enable_progress_bar: bool = False):
+                        enable_progress_bar: bool = False,
+                        weights: np.ndarray = None):
 
     assert micrographs.ndim == 3, "Micrographs must be a 3D array (num_micrographs, height, width)."
 
@@ -98,7 +108,8 @@ def run_tm2d_density_pixels(
         template,
         comparator=tm2d.ComparatorCrossCorrelation(
             shape=micrographs.shape,
-            template_shape=template.get_shape()
+            template_shape=template.get_shape(),
+            norm_method=_norm_method(weights)
         ),
         results=results,
         ctf_params=param_set.ctf_set.ctf_params,
@@ -107,7 +118,7 @@ def run_tm2d_density_pixels(
         enable_rotation_weights=param_set.rotations_weights is not None
     )
 
-    plan.set_data(micrographs)
+    plan.set_data(micrographs, weights=weights)   # weights: e.g. tm2d_utils.whitening_radial_weights(micrographs); 2-D arrays use the lag-grid norms
 
     plan.run(param_set, enable_progress_bar=enable_progress_bar)
 
@@ -119,7 +130,8 @@ def run_tm2d_density_params(
                         density: DensityData,
                         template_batch_size: int = 4,
                         output_radius: int = None,
-                        enable_progress_bar: bool = False):
+                        enable_progress_bar: bool = False,
+                        weights: np.ndarray = None):
 
     assert micrographs.ndim == 3, "Micrographs must be a 3D array (num_micrographs, height, width)."
 
@@ -134,7 +146,8 @@ def run_tm2d_density_params(
         template,
         comparator=tm2d.ComparatorCrossCorrelation(
             shape=micrographs.shape,
-            template_shape=template.get_shape()
+            template_shape=template.get_shape(),
+            norm_method=_norm_method(weights)
         ),
         results=results,
         ctf_params=param_set.ctf_set.ctf_params,
@@ -143,7 +156,7 @@ def run_tm2d_density_params(
         enable_rotation_weights=param_set.rotations_weights is not None
     )
 
-    plan.set_data(micrographs)
+    plan.set_data(micrographs, weights=weights)   # weights: e.g. tm2d_utils.whitening_radial_weights(micrographs); 2-D arrays use the lag-grid norms
 
     plan.run(param_set, enable_progress_bar=enable_progress_bar)
 
