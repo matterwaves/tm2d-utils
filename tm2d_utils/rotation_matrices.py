@@ -36,7 +36,7 @@ def get_rotation_matrix(angles):
 
     return in_matrices.T
 
-def get_cisTEM_rotation_matrix(angles):
+def get_zyz_euler_rotation_matrix(angles):
     m = np.zeros(shape=(4, 4, angles.shape[0]), dtype=np.float32)
 
     cos_phi   = np.cos(np.deg2rad(angles[:, 0]))

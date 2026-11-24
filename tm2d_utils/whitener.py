@@ -113,18 +113,16 @@ def apply_fourier_filt2d(im: np.ndarray, filt2d: np.ndarray):
     return im_filt
 
 def default_num_freq_bins(shape: tuple) -> int:
-    """Radial bins out to the corner of Fourier space, ~1 per Fourier-pixel spacing: (max(H, W)//2 + 1) * sqrt(2) + 1,
-    as cisTEM (Compute1DPowerSpectrumCurve) and Leopard-EM (torch_fourier_filter.whitening) use."""
+    """Radial bins out to the corner of Fourier space, ~1 per Fourier-pixel spacing: (max(H, W)//2 + 1) * sqrt(2) + 1."""
     return int((max(shape) // 2 + 1) * np.sqrt(2) + 1)
 
 def radial_profile(arr2d: np.ndarray, srad: np.ndarray, nbins: int, valid: np.ndarray | None = None,
                    s_max: float | None = None, min_weight: float = 0.5):
     """Radial average of arr2d on nbins equally spaced radii 0..s_max (default: max of srad).
 
-    Each sample is split between its two nearest bins by linear interpolation ("splatting", as cisTEM and
-    torch-fourier-filter do), so every bin is a smooth weighted average rather than a hard annulus. Bins with less
-    than min_weight total weight (too few samples, e.g. near DC) are filled by interpolating between their
-    neighbours instead of being left at 0. valid: mask of samples to use (e.g. exclude DC).
+    Each sample is split between its two nearest bins by linear interpolation ("splatting"), so every bin is a smooth
+    weighted average rather than a hard annulus. Bins with less than min_weight total weight (too few samples, e.g.
+    near DC) are filled by interpolating between their neighbors instead of being left at 0. valid: mask of samples to use (e.g. exclude DC).
     Returns (radii, profile)."""
     srad = np.asarray(srad, float)
     v = np.asarray(arr2d, float)
@@ -186,10 +184,10 @@ def weights_from_radial_psd(s: np.ndarray, psd1d: np.ndarray, shape: tuple, pixe
 def build_whitening_filter(
     psd2d: np.ndarray,
     image_pixel_size: float | None = None,
-    nfreq: int | None = None, # freq bins in 1d mode; None: ~1 per Fourier-pixel spacing (cisTEM / Leopard-EM)
+    nfreq: int | None = None, # freq bins in 1d mode; None: ~1 per Fourier-pixel spacing
     eps: float = 1e-10, # helps numerics
     r0_frac: float = 0.0,
-    r1_frac: float = 0.0, # no low-frequency taper by default (cisTEM / Leopard-EM zero only DC)
+    r1_frac: float = 0.0, # no low-frequency taper by default (only DC is zeroed)
     mode: str = '1d',
     double_whiten: bool = False,
 ):
@@ -220,7 +218,7 @@ def build_whitening_filter(
     taper = raised_cosine_taper(srad, s_nyq, r0_frac, r1_frac)
     base = np.maximum(psd_map, eps)
     filt = taper / (base if double_whiten else np.sqrt(base))
-    filt[srad == 0] = 0.0   # DC zeroed whatever the taper (cisTEM / Leopard-EM)
+    filt[srad == 0] = 0.0   # DC zeroed whatever the taper
     return filt
 
 def high_pass_filter_image(
@@ -259,7 +257,7 @@ def whiten_image(
     nfreq: int | None = None,
     eps: float = 1e-10,
     cuton_start: float = 0.0, # [1/A]
-    cuton_end: float = 0.0, # [1/A]; 0 = no low-frequency taper (cisTEM / Leopard-EM zero only DC)
+    cuton_end: float = 0.0, # [1/A]; 0 = no low-frequency taper (only DC is zeroed)
     mode: str = '1d',
     double_whiten: bool = False,
     return_filter: bool = False,
@@ -293,7 +291,7 @@ def whitening_radial_weights(
     estimated from the image itself: P is the radially averaged |fft2(im - mean)|^2 / N (radial_psd), the
     normalization under which the comparator's scores have unit variance. For a stack (N, H, W), one table per
     image. The comparator applies w once to the image and normalizes each template by its w-weighted norm, the same
-    as whitening both image and template by 1/sqrt(P) (cisTEM, Leopard-EM). Pass the *unfiltered* image.
+    as whitening both image and template by 1/sqrt(P). Pass the *unfiltered* image.
     For boxes cut from a micrograph, prefer ParticleStack.whitening_weights (the whole micrograph's spectrum).
     An optional raised-cosine low-frequency taper (cuton_start..cuton_end, 1/A; needs pixel_size) multiplies w."""
     import tm2d

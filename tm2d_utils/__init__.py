@@ -15,7 +15,7 @@ from .image_processing import downsample_image
 from .image_processing import process_raw_micrograph
 
 from .rotation_matrices import get_rotation_matrix
-from .rotation_matrices import get_cisTEM_rotation_matrix
+from .rotation_matrices import get_zyz_euler_rotation_matrix
 
 from .fftshift_util import fftshift
 
@@ -66,7 +66,7 @@ __all__ = (
     "downsample_image",
     "process_raw_micrograph",
     "get_rotation_matrix",
-    "get_cisTEM_rotation_matrix",
+    "get_zyz_euler_rotation_matrix",
     "fftshift",
     "whiten_image",
     "whitening_weights",

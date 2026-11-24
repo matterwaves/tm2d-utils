@@ -242,8 +242,8 @@ class ParticleStack:
 
     def _whitening_tables(self, particle_inds, shape, extra_white_var: float = 0.0):
         """Whitening weights w = 1/P (rfft2 half-plane of an (H, W) = shape box, one set per particle) for
-        tm2d.ComparatorCrossCorrelation, from the noise spectrum of each particle's whole micrograph, as cisTEM and
-        Leopard-EM estimate it. A particle without a stored micrograph spectrum falls back to an estimate from its
+        tm2d.ComparatorCrossCorrelation, from the noise spectrum of each particle's whole micrograph.
+        A particle without a stored micrograph spectrum falls back to an estimate from its
         own box. extra_white_var: variance of white noise added to the boxes (adds to P)."""
         out = []
         for i in particle_inds:
@@ -310,8 +310,8 @@ def read_stack_from_dfs(df_optics, df_particles, star_fpath, workspace, job_type
             except OSError as exc:
                 print(f"warning: skipping unreadable micrograph {mic_fpath}: {exc}")
                 continue
-            # noise spectrum of the whole micrograph, for whitening the particle boxes (cisTEM / Leopard-EM use the
-            # whole image, not the box; the box's own estimate is noisy and contains the particle)
+            # noise spectrum of the whole micrograph, for whitening the particle boxes
+            # the box's own estimate is noisy and contains the particle
             stack.mic_psd[mic_fpath] = whitener.radial_psd(np.asarray(mic, dtype=np.float64), pixel_size)
             rln_coords_orig = df_mic[["rlnCoordinateX", "rlnCoordinateY"]].to_numpy()
             rln_angles = df_mic[["rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"]].to_numpy()

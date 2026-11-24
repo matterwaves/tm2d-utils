@@ -1,6 +1,6 @@
 import numpy as np
 
-from .rotation_matrices import get_cisTEM_rotation_matrix
+from .rotation_matrices import get_zyz_euler_rotation_matrix
 
 
 __all__ = [
@@ -14,7 +14,7 @@ __all__ = [
 
 def euler_to_rotation_matrix(angles):
     """
-    Convert cisTEM-style Euler angles to a 3x3 rotation matrix.
+    Convert ZYZ Euler angles (phi, theta, psi, degrees) to a 3x3 rotation matrix.
 
     Parameters
     ----------
@@ -34,11 +34,11 @@ def euler_to_rotation_matrix(angles):
     angles = np.asarray(angles, dtype=np.float32)
 
     if angles.shape == (3,):
-        rotation_matrix = get_cisTEM_rotation_matrix(angles[None, :])[0, :3, :3]
+        rotation_matrix = get_zyz_euler_rotation_matrix(angles[None, :])[0, :3, :3]
         return rotation_matrix.astype(np.float64)
 
     if angles.ndim == 2 and angles.shape[1] == 3:
-        rotation_matrices = get_cisTEM_rotation_matrix(angles)[:, :3, :3]
+        rotation_matrices = get_zyz_euler_rotation_matrix(angles)[:, :3, :3]
         return rotation_matrices.astype(np.float64)
 
     raise ValueError('angles must have shape (3,) or (N, 3), ordered as [phi, theta, psi].')

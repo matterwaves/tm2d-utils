@@ -166,7 +166,7 @@ def preprocess_image_for_tm2d(
         curr_im += np.random.normal(0, np.sqrt(white_noise_var), curr_im.shape)
 
     # No filtering here: whitening is done by the comparator (run_tm2d_pixels passes w = 1/P), which applies it to
-    # both image and template and normalizes each template by its whitened norm (as cisTEM / Leopard-EM do).
+    # both image and template and normalizes each template by its whitened norm.
     if do_hpf:
         raise ValueError("do_hpf is no longer applied to the image; pass weight_filter=tu.rfft_half_plane(tu.get_hpf(...)) "
                          "to run_tm2d_pixels so the filter enters the template normalization too")
