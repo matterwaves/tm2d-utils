@@ -33,16 +33,13 @@ def extract_particle(mic, rln_coord, box_len):
 
 
 def convert_rlnBeamTilt_to_rlnOddZernike(beam_tilt_x_mrad, beam_tilt_y_mrad, Cs_mm, HT=300e3, rln_odd_zernike_len=6):
-    wlen = optics_functions.get_eWlenFromHT(HT)
-    scale = float(Cs_mm) * 20000.0 * wlen * wlen * np.pi
-    d = np.zeros(max(int(rln_odd_zernike_len), 5), dtype=float)
-    z3x = -scale * float(beam_tilt_x_mrad) / 3.0
-    z3y = -scale * float(beam_tilt_y_mrad) / 3.0
-    d[1] += 2.0 * z3x
-    d[0] += 2.0 * z3y
-    d[4] += z3x
-    d[3] += z3y
-    return d
+    """The odd Zernike terms a beam tilt adds (RELION's sign and order). Kept for existing callers: the adapter
+    relion.insert_beam_tilt does the folding, with RELION's wavelength as RELION itself uses."""
+    from .relion import insert_beam_tilt
+    n = max(int(rln_odd_zernike_len), 5)                 # the tilt touches indices 0, 1, 3, 4
+    d = np.zeros(max(n, 6), dtype=float)
+    d[:6] = insert_beam_tilt(np.zeros(6), beam_tilt_x_mrad, beam_tilt_y_mrad, Cs_mm, kV=HT / 1e3)
+    return d[:n]
 
 
 def get_delta_Cs_from_rlnEvenZernike(rln_even_zernike, HT=300e3):

@@ -25,7 +25,7 @@ def run_tm2d_atomic_pixels(
     results = tm2d.ResultsPixel(micrographs.shape, output_radius=output_radius)
 
     plan = tm2d.Plan(
-        template=tm2d.TemplateAtomic(
+        template=tm2d.TemplateAtomicLegacy(
             shape=template_box_size,
             atomic_coords=atomic_coords
         ),
@@ -64,7 +64,7 @@ def run_tm2d_atomic_params(
     results = tm2d.ResultsParam(micrographs.shape[0], param_set.get_total_count(), output_radius=output_radius)
 
     plan = tm2d.Plan(
-        template=tm2d.TemplateAtomic(
+        template=tm2d.TemplateAtomicLegacy(
             shape=template_box_size,
             atomic_coords=atomic_coords
         ),

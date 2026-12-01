@@ -64,7 +64,7 @@ def spectral_weight_filter(image_shape, pixel_size, args):
 
 
 def build_ctf_grid(row, base_ctf_params, args):
-    ctf_params = tu.ctf_like_theia(defocus=0, Cs=0)
+    ctf_params = tu.ctf_like_theia(C1=0, C3=0)
     ctf_params.__dict__.update(base_ctf_params.__dict__)
     center_defocus = float(row[INCOL["defocus"]])
     center_phase = float(row[INCOL["phase_shift"]])
@@ -85,15 +85,15 @@ def build_ctf_grid(row, base_ctf_params, args):
         if phase_values is None:
             phase_values = st.make_centered_range(center_phase, args.phase_shift_half_width_deg, args.phase_shift_step_deg)
 
-    ctf_params.defocus = None if len(defocus_values) > 1 else float(defocus_values[0])
-    ctf_params.lpp = None if len(phase_values) > 1 else float(phase_values[0])
-    ctf_params.A_mag = astig
-    ctf_params.A_ang = astig_angle
+    ctf_params.C1 = None if len(defocus_values) > 1 else -float(defocus_values[0])   # tm2d: C1 = -defocus
+    ctf_params.lpp_phase_shift = None if len(phase_values) > 1 else float(phase_values[0])
+    ctf_params.A1 = astig
+    ctf_params.A1_angle = astig_angle
     dynamic_values = {}
-    if ctf_params.defocus is None:
-        dynamic_values["defocus"] = defocus_values
-    if ctf_params.lpp is None:
-        dynamic_values["lpp"] = phase_values
+    if ctf_params.C1 is None:
+        dynamic_values["C1"] = -np.asarray(defocus_values, dtype=float)   # tm2d: C1 = -defocus, same order
+    if ctf_params.lpp_phase_shift is None:
+        dynamic_values["lpp_phase_shift"] = phase_values
     return ctf_params, dynamic_values, defocus_values, phase_values, center_defocus, center_phase
 
 
@@ -302,8 +302,8 @@ def main():
     image_shape = tuple(stack.im_orig[0].shape)
     pdb_fpath, protein_coords = st.load_protein_coords(args.pdb_fpath)
     template = st.make_template(args.model_type, image_shape, protein_coords, pdb_fpath, float(args.pixel_size), args.output_dir, args.overwrite_density, args.density_helper_fpath, args.density_helper_python, args.density_device)
-    base_ctf_params = tu.ctf_like_theia(defocus=0, Cs=0)
-    base_ctf_params.Cs = stack.Cs_nom_mm * 1e7
+    base_ctf_params = tu.ctf_like_theia(C1=0, C3=0)
+    base_ctf_params.C3 = stack.Cs_nom_mm * 1e7
     base_ctf_params.B = float(args.B_factor)
 
     rows = []
@@ -341,7 +341,7 @@ def main():
         best_flat = int(np.nanargmax(z_flat))
         best_z = float(z_flat[best_flat])
         best_mip = float(mip_flat[best_flat])
-        defocus_u, defocus_v, defocus_angle = tu.convert_tm2d_C1A1_to_rln(defocus, float(row[INCOL["astigmatism"]]), float(row[INCOL["astigmatism_angle"]]))
+        defocus_u, defocus_v, defocus_angle = tu.convert_tm2d_C1A1_to_rln(-defocus, float(row[INCOL["astigmatism"]]), float(row[INCOL["astigmatism_angle"]]))
         rows.append({"star_index": star_index, "stack_index": stack_index, "rlnMicrographName": mic_name, "defocus": defocus, "defocus_u": float(defocus_u), "defocus_v": float(defocus_v), "defocus_angle": float(defocus_angle), "phase_shift": phase, "z_score": best_z, "mip": best_mip, "param_index": param_index, "pixel_size": float(args.pixel_size), "B_factor": float(args.B_factor)})
         if mic_name not in diagnostic_mics and len(diagnostic_mics) < args.diagnostic_micrographs:
             plot_param_diagnostic(mip_grid, z_grid, defocus_values, phase_values, mic_name, center_defocus, center_phase, diag_dir / f"ctf_param_search_mic{len(diagnostic_mics):03d}.png")

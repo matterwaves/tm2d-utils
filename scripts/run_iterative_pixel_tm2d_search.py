@@ -148,8 +148,8 @@ def main():
     pose_lib, diameter, ang_step = st.make_pose_library(protein_coords, args.search_res, args.symmetry, args.diameter_A)
     print(f"pose library size: {len(pose_lib)} orientations, diameter: {diameter:.2f} A, angular step: {ang_step:.2f} deg")
     template = st.make_template(args.model_type, image_shape, protein_coords, pdb_fpath, float(args.pixel_size), args.output_dir, args.overwrite_density, args.density_helper_fpath, args.density_helper_python, args.density_device)
-    base_ctf_params = tu.ctf_like_theia(defocus=0, Cs=0)
-    base_ctf_params.Cs = stack.Cs_nom_mm * 1e7
+    base_ctf_params = tu.ctf_like_theia(C1=0, C3=0)
+    base_ctf_params.C3 = stack.Cs_nom_mm * 1e7
     base_ctf_params.B = float(args.B_factor)
     star_pixel_size = float(df_optics["rlnMicrographOriginalPixelSize"].iloc[0])
     stack_to_star = st.map_stack_indices_to_star_rows(stack, df_particles, config.session.workspace.root_dir, star_pixel_size)

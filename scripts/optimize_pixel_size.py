@@ -363,8 +363,8 @@ def main():
     )
     print(f"pose library size: {len(pose_lib)} orientations, diameter: {diameter:.2f} A, angular step: {ang_step:.2f} deg")
 
-    ctf_params = tu.ctf_like_theia(defocus=0, Cs=0)
-    ctf_params.Cs = stack.Cs_nom_mm * 1e7
+    ctf_params = tu.ctf_like_theia(C1=0, C3=0)
+    ctf_params.C3 = stack.Cs_nom_mm * 1e7
     ctf_params.B = args.B_factor
 
     metadata = {

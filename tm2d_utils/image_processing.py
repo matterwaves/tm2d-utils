@@ -1,4 +1,5 @@
 import numpy as np
+import tm2d
 
 from .whitener import whiten_image
 
@@ -123,3 +124,19 @@ def replace_edges(im, edge_buffer_pix, edge_value=np.nan):
     im_out[:, :edge_buffer_pix] = edge_value
     im_out[:, -edge_buffer_pix:] = edge_value
     return im_out
+
+def pad_to_fft_size(im, fill=None):
+    """Pad a micrograph (H, W) or a stack (M, H, W) at the bottom and right to the next sizes tm2d can search
+    (tm2d.next_fft_size: even, prime factors <= 13). Pixel (row, column) keeps its index, so a score map of the padded
+    image is cropped back with [..., :H, :W]. fill: the value of the new pixels; default the mean of each micrograph,
+    which the search's mean subtraction turns into zeros. Returns (padded, (H, W)); an image that already has
+    supported sizes is returned as it is."""
+    im = np.asarray(im)
+    H, W = im.shape[-2:]
+    Hp, Wp = tm2d.next_fft_size(H), tm2d.next_fft_size(W)
+    if (Hp, Wp) == (H, W):
+        return im, (H, W)
+    out = np.empty(im.shape[:-2] + (Hp, Wp), dtype=im.dtype)
+    out[...] = im.mean(axis=(-2, -1), keepdims=True) if fill is None else fill
+    out[..., :H, :W] = im
+    return out, (H, W)

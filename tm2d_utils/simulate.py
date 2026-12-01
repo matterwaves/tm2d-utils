@@ -8,7 +8,7 @@ def projected_potential_from_coords_and_pose(
         specimen_thickness_A=0):
 
     # get template
-    template_atomic = tm2d.TemplateAtomic(
+    template_atomic = tm2d.TemplateAtomicLegacy(
         pot_shape, # [pix]
         coords, # [A]
         disable_sigma_e=True,
@@ -35,7 +35,7 @@ def pdf_from_coords_and_pose(
         offset_background=True):
 
     # get template
-    template_atomic = tm2d.TemplateAtomic(
+    template_atomic = tm2d.TemplateAtomicLegacy(
         pot_shape, # [pix]
         coords, # [A]
     )
@@ -60,7 +60,7 @@ def pdf_from_coords_and_pose(
 def atom_histogram_from_coords_and_pose(
         coords, pose, pixel_size, pot_shape):
 
-    template_atomic = tm2d.TemplateAtomic(
+    template_atomic = tm2d.TemplateAtomicLegacy(
         pot_shape,
         coords,
         count_atoms=True,

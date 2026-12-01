@@ -118,7 +118,7 @@ def build_pose_library_for_particle(initial_pose, global_pose_lib, args, sym_ops
 
 
 def build_ctf_grid_for_particle(row, base_ctf_params, args):
-    ctf_params = tu.ctf_like_theia(defocus=0, Cs=0)
+    ctf_params = tu.ctf_like_theia(C1=0, C3=0)
     ctf_params.__dict__.update(base_ctf_params.__dict__)
 
     center_defocus = float(row[INITIAL_COLUMNS["defocus"]])
@@ -142,20 +142,20 @@ def build_ctf_grid_for_particle(row, base_ctf_params, args):
     if astig_angle_values is None:
         astig_angle_values = st.make_centered_range(center_astig_angle, args.astigmatism_angle_half_width_deg, args.astigmatism_angle_step_deg)
 
-    ctf_params.defocus = None if len(defocus_values) > 1 else float(defocus_values[0])
-    ctf_params.lpp = None if len(phase_values) > 1 else float(phase_values[0])
-    ctf_params.A_mag = None if len(astig_values) > 1 else float(astig_values[0])
-    ctf_params.A_ang = None if len(astig_angle_values) > 1 else float(astig_angle_values[0])
+    ctf_params.C1 = None if len(defocus_values) > 1 else -float(defocus_values[0])   # tm2d: C1 = -defocus
+    ctf_params.lpp_phase_shift = None if len(phase_values) > 1 else float(phase_values[0])
+    ctf_params.A1 = None if len(astig_values) > 1 else float(astig_values[0])
+    ctf_params.A1_angle = None if len(astig_angle_values) > 1 else float(astig_angle_values[0])
 
     dynamic_values = {}
-    if ctf_params.defocus is None:
-        dynamic_values["defocus"] = np.asarray(defocus_values, dtype=float)
-    if ctf_params.lpp is None:
-        dynamic_values["lpp"] = np.asarray(phase_values, dtype=float)
-    if ctf_params.A_mag is None:
-        dynamic_values["A_mag"] = np.asarray(astig_values, dtype=float)
-    if ctf_params.A_ang is None:
-        dynamic_values["A_ang"] = np.asarray(astig_angle_values, dtype=float)
+    if ctf_params.C1 is None:
+        dynamic_values["C1"] = -np.asarray(defocus_values, dtype=float)   # tm2d: C1 = -defocus, same order
+    if ctf_params.lpp_phase_shift is None:
+        dynamic_values["lpp_phase_shift"] = np.asarray(phase_values, dtype=float)
+    if ctf_params.A1 is None:
+        dynamic_values["A1"] = np.asarray(astig_values, dtype=float)
+    if ctf_params.A1_angle is None:
+        dynamic_values["A1_angle"] = np.asarray(astig_angle_values, dtype=float)
 
     grid_summary = {
         "center_defocus": center_defocus,
@@ -194,11 +194,11 @@ def run_single_particle_refinement(image, image_shape, pose_lib, template, ctf_p
     param_index = int(best_index_array[best_pixel])
     best_values = param_set.get_values_at_index(param_index)
     rotation = best_values["rotation"]
-    defocus = float(best_values.get("defocus", ctf_params.defocus))
-    phase = float(best_values.get("lpp", ctf_params.lpp))
-    astig = float(best_values.get("A_mag", ctf_params.A_mag))
-    astig_angle = float(best_values.get("A_ang", ctf_params.A_ang))
-    defocus_u, defocus_v, defocus_angle = tu.convert_tm2d_C1A1_to_rln(defocus, astig, astig_angle)
+    defocus = -float(best_values.get("C1", ctf_params.C1))   # defocus = -C1
+    phase = float(best_values.get("lpp_phase_shift", ctf_params.lpp_phase_shift))
+    astig = float(best_values.get("A1", ctf_params.A1))
+    astig_angle = float(best_values.get("A1_angle", ctf_params.A1_angle))
+    defocus_u, defocus_v, defocus_angle = tu.convert_tm2d_C1A1_to_rln(-defocus, astig, astig_angle)
     peak_y, peak_x = int(best_pixel[0]), int(best_pixel[1])
 
     return {
@@ -380,8 +380,8 @@ def main():
         print(f"pose library size: {len(global_pose_lib)} orientations, diameter: {diameter:.2f} A, angular step: {ang_step:.2f} deg")
     sym_ops = tu.point_group_symmetry_matrices(args.symmetry)
 
-    base_ctf_params = tu.ctf_like_theia(defocus=0, Cs=0)
-    base_ctf_params.Cs = float(stack.Cs_nom_mm) * 1e7
+    base_ctf_params = tu.ctf_like_theia(C1=0, C3=0)
+    base_ctf_params.C3 = float(stack.Cs_nom_mm) * 1e7
     base_ctf_params.B = float(args.B_factor)
 
     rows = []

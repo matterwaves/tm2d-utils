@@ -156,8 +156,8 @@ def main():
         density_device=args.density_device,
     )
 
-    base_ctf_params = tu.ctf_like_theia(defocus=0, Cs=0)
-    base_ctf_params.Cs = stack.Cs_nom_mm * 1e7
+    base_ctf_params = tu.ctf_like_theia(C1=0, C3=0)
+    base_ctf_params.C3 = stack.Cs_nom_mm * 1e7
     base_ctf_params.B = float(args.B_factor)
 
     star_pixel_size = float(df_optics["rlnMicrographOriginalPixelSize"].iloc[0])

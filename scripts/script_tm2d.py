@@ -313,7 +313,7 @@ def make_template(
     density_device="cpu",
 ):
     if model_type == "atomic":
-        return tm2d.TemplateAtomic(
+        return tm2d.TemplateAtomicLegacy(
             shape=image_shape,
             atomic_coords=protein_coords,
         )
@@ -367,12 +367,13 @@ def update_ctf_for_micrograph(
     defocus_ang_mic = np.asarray(mic_stack.defocus_ang_in, dtype=float)
     phase_shift_mic = np.asarray(mic_stack.phase_shift_in, dtype=float)
 
-    defocus_mic, A_mag_mic, A_ang_mic = tu.convert_rln_C1A1_to_tm2d(defocus_u_mic, defocus_v_mic, defocus_ang_mic)
+    C1_mic, A_mag_mic, A_ang_mic = tu.convert_rln_C1A1_to_tm2d(defocus_u_mic, defocus_v_mic, defocus_ang_mic)
+    defocus_mic = -C1_mic   # the scripts keep RELION's sign (underfocus positive) up to the tm2d boundary
 
-    ctf_params.defocus = float((np.nanmean(defocus_mic) if defocus_override is None else defocus_override) + defocus_offset)
-    ctf_params.A_mag = float(np.nanmean(A_mag_mic) if astigmatism_override is None else astigmatism_override)
-    ctf_params.A_ang = float(np.nanmean(A_ang_mic) if astigmatism_angle_override is None else astigmatism_angle_override)
-    ctf_params.lpp = float(np.nanmean(phase_shift_mic) if phase_shift_override is None else phase_shift_override)
+    ctf_params.C1 = -float((np.nanmean(defocus_mic) if defocus_override is None else defocus_override) + defocus_offset)   # tm2d: C1 = -defocus
+    ctf_params.A1 = float(np.nanmean(A_mag_mic) if astigmatism_override is None else astigmatism_override)
+    ctf_params.A1_angle = float(np.nanmean(A_ang_mic) if astigmatism_angle_override is None else astigmatism_angle_override)
+    ctf_params.lpp_phase_shift = float(np.nanmean(phase_shift_mic) if phase_shift_override is None else phase_shift_override)
 
 
 def get_best_rows_by_particle(raw_rows):
@@ -454,7 +455,7 @@ def run_pixel_size_candidate(
                 astigmatism_angle_override=astigmatism_angle_override,
                 phase_shift_override=phase_shift_override,
             )
-            print(f"...... defocus {ctf_params.defocus:.2f} A, offset {defocus_offset:+.2f} A, lpp {ctf_params.lpp:.2f} deg")
+            print(f"...... defocus {-ctf_params.C1:.2f} A, offset {defocus_offset:+.2f} A, lpp {ctf_params.lpp_phase_shift:.2f} deg")
 
             for b_ind, p_rel_inds in enumerate(get_particle_batches(len(mic_abs_inds), max_batch_size=batch_size), start=1):
                 mics_in, weights_in, good_rel_inds = build_tm2d_input_batch(
@@ -562,14 +563,15 @@ def map_stack_indices_to_star_rows(stack, df_particles, workspace_root, pixel_si
 
 
 def make_micrograph_ctf_grid(mic_stack, base_ctf_params, args, *, allow_dynamic=True):
-    ctf_params = tu.ctf_like_theia(defocus=0, Cs=0)
+    ctf_params = tu.ctf_like_theia(C1=0, C3=0)
     ctf_params.__dict__.update(base_ctf_params.__dict__)
 
     defocus_u = np.asarray(mic_stack.defocus_u_in, dtype=float)
     defocus_v = np.asarray(mic_stack.defocus_v_in, dtype=float)
     defocus_ang = np.asarray(mic_stack.defocus_ang_in, dtype=float)
     phase_shift = np.asarray(mic_stack.phase_shift_in, dtype=float)
-    defocus_tm2d, A_mag, A_ang = tu.convert_rln_C1A1_to_tm2d(defocus_u, defocus_v, defocus_ang)
+    C1_tm2d, A_mag, A_ang = tu.convert_rln_C1A1_to_tm2d(defocus_u, defocus_v, defocus_ang)
+    defocus_tm2d = -C1_tm2d   # the scripts keep RELION's sign (underfocus positive) up to the tm2d boundary
 
     base_defocus = float(np.nanmean(defocus_tm2d) if getattr(args, "ctf_defocus", None) is None else args.ctf_defocus)
     base_A_mag = float(np.nanmean(A_mag) if getattr(args, "ctf_astigmatism", None) is None else args.ctf_astigmatism)
@@ -588,20 +590,20 @@ def make_micrograph_ctf_grid(mic_stack, base_ctf_params, args, *, allow_dynamic=
     defocus_values = np.asarray(defocus_values, dtype=float)
     phase_values = np.asarray(phase_values, dtype=float)
     ctf_params.B = float(args.B_factor)
-    ctf_params.A_mag = base_A_mag
-    ctf_params.A_ang = base_A_ang
+    ctf_params.A1 = base_A_mag
+    ctf_params.A1_angle = base_A_ang
 
     dynamic_values = {}
     if allow_dynamic and len(defocus_values) > 1:
-        ctf_params.defocus = None
-        dynamic_values["defocus"] = defocus_values
+        ctf_params.C1 = None
+        dynamic_values["C1"] = -np.asarray(defocus_values, dtype=float)   # tm2d: C1 = -defocus, same order
     else:
-        ctf_params.defocus = float(defocus_values[0])
+        ctf_params.C1 = -float(defocus_values[0])   # tm2d: C1 = -defocus
     if allow_dynamic and len(phase_values) > 1:
-        ctf_params.lpp = None
-        dynamic_values["lpp"] = phase_values
+        ctf_params.lpp_phase_shift = None
+        dynamic_values["lpp_phase_shift"] = phase_values
     else:
-        ctf_params.lpp = float(phase_values[0])
+        ctf_params.lpp_phase_shift = float(phase_values[0])
 
     summary = {
         "base_defocus": base_defocus,
@@ -630,9 +632,9 @@ def tm_result_row_from_pixel_best(
 ):
     best_values = param_set.get_values_at_index(int(param_index))
     rotation = best_values["rotation"]
-    defocus = float(best_values.get("defocus", ctf_params.defocus))
-    phase = float(best_values.get("lpp", ctf_params.lpp))
-    defocus_u, defocus_v, defocus_angle = tu.convert_tm2d_C1A1_to_rln(defocus, ctf_params.A_mag, ctf_params.A_ang)
+    defocus = -float(best_values.get("C1", ctf_params.C1))   # defocus = -C1
+    phase = float(best_values.get("lpp_phase_shift", ctf_params.lpp_phase_shift))
+    defocus_u, defocus_v, defocus_angle = tu.convert_tm2d_C1A1_to_rln(-defocus, ctf_params.A1, ctf_params.A1_angle)
     peak_y, peak_x = int(best_pixel[0]), int(best_pixel[1])
     return {
         "stack_index": int(stack_index),
@@ -646,8 +648,8 @@ def tm_result_row_from_pixel_best(
         "tmDefocusU": float(defocus_u),
         "tmDefocusV": float(defocus_v),
         "tmDefocusAngle": float(defocus_angle),
-        "tmAstigmatism": float(ctf_params.A_mag),
-        "tmAstigmatismAngle": float(ctf_params.A_ang),
+        "tmAstigmatism": float(ctf_params.A1),
+        "tmAstigmatismAngle": float(ctf_params.A1_angle),
         "tmPhaseShift": phase,
         "tmZScore": float(z_score_value),
         "tmMip": float(mip_value),
@@ -859,6 +861,6 @@ def run_single_pose_ctf_param_search(image, image_shape, pose, template, ctf_par
     flat_best = int(np.nanargmax(z_values))
     param_index = int(np.ravel_multi_index(np.unravel_index(flat_best, np.asarray(z_values).shape), np.asarray(z_values).shape)) if np.asarray(z_values).ndim > 0 else 0
     best_values = param_set.get_values_at_index(param_index)
-    defocus = float(best_values.get("defocus", ctf_params.defocus))
-    phase = float(best_values.get("lpp", ctf_params.lpp))
+    defocus = -float(best_values.get("C1", ctf_params.C1))   # defocus = -C1
+    phase = float(best_values.get("lpp_phase_shift", ctf_params.lpp_phase_shift))
     return z_values, mip_values, param_index, defocus, phase, ctf_set

@@ -72,4 +72,4 @@ def generate_ctf(box_size: tuple[int, int], pixel_size: float, ctf_params: tm2d.
     )
 
     rctf2 = result_buffer.read_fourier(0)[0]
-    return np.fft.fftshift(rfft2_to_fft2(rctf2, box_size)) / 2 # division due to definition of ctf
+    return np.fft.fftshift(rfft2_to_fft2(rctf2, box_size))   # H_w: tm2d.ctf_filter no longer carries a factor 2

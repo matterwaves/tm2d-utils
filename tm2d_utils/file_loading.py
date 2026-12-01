@@ -107,3 +107,31 @@ def load_coords_from_pdb(file_path, remove_h: bool = True) -> np.ndarray:
     atom_coords -= np.sum(atom_coords, axis=0) / atom_coords.shape[0]
 
     return atom_coords
+
+
+def load_atoms_from_pdb(file_path, remove_h: bool = True):
+    """Atoms of the first model of a .pdb / .cif file for tm2d.TemplateAtomic: (coords, elements, bfactors).
+    coords (N, 3) float32 [A], centered on their mean as load_coords_from_pdb does (same atoms, same order);
+    elements: N upper-case symbols; bfactors: N B factors [A^2] as in the file. Occupancies are not read."""
+    file_path = Path(file_path)
+    suffix = file_path.suffix.lower()
+    if suffix == ".pdb":
+        parser = PDB.PDBParser(QUIET=True)
+    elif suffix in {".cif", ".mmcif"}:
+        parser = PDB.MMCIFParser(QUIET=True)
+    else:
+        raise ValueError(f"Unsupported structure file extension {suffix!r}; expected .pdb, .cif, or .mmcif")
+
+    model = next(parser.get_structure(file_path.stem, str(file_path)).get_models())
+    atoms = list(model.get_atoms())
+    elements = np.array([guess_element(atom) for atom in atoms])
+    coords = np.array([atom.get_coord() for atom in atoms], dtype=np.float32)
+    bfactors = np.array([atom.get_bfactor() for atom in atoms], dtype=np.float32)
+
+    if remove_h:
+        keep = elements != "H"
+        coords, elements, bfactors = coords[keep], elements[keep], bfactors[keep]
+
+    coords -= np.sum(coords, axis=0) / coords.shape[0]
+
+    return coords, elements, bfactors
