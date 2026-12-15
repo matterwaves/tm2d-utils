@@ -5,6 +5,8 @@ from zoneinfo import ZoneInfo
 
 import pandas as pd
 
+TIMEZONE = "America/Los_Angeles"
+
 
 def fix_timestamp_in_path(path_str):
     pattern = re.compile(r"^(\d{4}-\d{2}-\d{2})_(\d{2})_(\d{2})_(\d{2})(.*)$")
@@ -20,7 +22,7 @@ def fix_timestamp_in_path(path_str):
     return new_basename
 
 
-def get_micrograph_datetime(fpath, relion=None, apply_tzinfo=True, timezone="America/Los_Angeles"):
+def get_micrograph_datetime(fpath, relion=None, apply_tzinfo=True, timezone=TIMEZONE):
     fname = os.path.basename(str(fpath))
     patterns = []
     if relion is True:
@@ -49,7 +51,7 @@ def get_micrograph_datetime(fpath, relion=None, apply_tzinfo=True, timezone="Ame
     raise ValueError(f"No valid timestamp found in filename: {fname}")
 
 
-def micrograph_timestamp_table(micrograph_paths, relion=True, timezone="America/Los_Angeles"):
+def micrograph_timestamp_table(micrograph_paths, relion=True, timezone=TIMEZONE):
     rows = []
     for mic_path in pd.unique(pd.Series(micrograph_paths).dropna()):
         rows.append({
@@ -61,6 +63,6 @@ def micrograph_timestamp_table(micrograph_paths, relion=True, timezone="America/
     return table
 
 
-def add_micrograph_timestamps(df, micrograph_col="rlnMicrographName", relion=True, timezone="America/Los_Angeles"):
+def add_micrograph_timestamps(df, micrograph_col="rlnMicrographName", relion=True, timezone=TIMEZONE):
     table = micrograph_timestamp_table(df[micrograph_col], relion=relion, timezone=timezone)
     return df.merge(table, left_on=micrograph_col, right_on="rlnMicrographName", how="left", suffixes=("", "_timestamp"))

@@ -1,6 +1,6 @@
 import numpy as np
 
-from .rotation_matrices import get_zyz_euler_rotation_matrix
+from tm2d.templates.density import make_density_template_rotation_matrix
 
 
 __all__ = [
@@ -13,43 +13,43 @@ __all__ = [
 
 
 def euler_to_rotation_matrix(angles):
-    """
-    Convert ZYZ Euler angles (phi, theta, psi, degrees) to a 3x3 rotation matrix.
+    """The matrix M = R^T for ZYZ Euler angles (phi, theta, psi) = (rot, tilt, psi) [deg] in tm2d's (RELION's)
+    convention, R = Rz(phi) Ry(theta) Rz(psi). M is what the templates apply to the model: the projected position of
+    an atom r is the first two components of M r.
 
-    Parameters
-    ----------
-    angles : array-like
-        Euler angles in degrees, ordered as:
-
-            [phi, theta, psi]
-
-        May be shape (3,) or (N, 3).
-
-    Returns
-    -------
-    rotation_matrix : np.ndarray
-        3x3 rotation matrix, or (N, 3, 3) for batched input.
-    """
+    angles of shape (3,) give (3, 3); (N, 3) give (N, 3, 3). The values are tm2d's own matrix
+    (tm2d.templates.density.make_density_template_rotation_matrix, float32 for the shaders) as float64, so that the
+    metrics and the templates cannot drift apart."""
 
     angles = np.asarray(angles, dtype=np.float32)
 
     if angles.shape == (3,):
-        rotation_matrix = get_zyz_euler_rotation_matrix(angles[None, :])[0, :3, :3]
-        return rotation_matrix.astype(np.float64)
+        return euler_to_rotation_matrix(angles[None, :])[0]
 
-    if angles.ndim == 2 and angles.shape[1] == 3:
-        rotation_matrices = get_zyz_euler_rotation_matrix(angles)[:, :3, :3]
-        return rotation_matrices.astype(np.float64)
+    if angles.ndim != 2 or angles.shape[1] != 3:
+        raise ValueError('angles must have shape (3,) or (N, 3), ordered as [phi, theta, psi].')
 
-    raise ValueError('angles must have shape (3,) or (N, 3), ordered as [phi, theta, psi].')
+    return make_density_template_rotation_matrix(angles)[:, :3, :3].astype(np.float64)
+
+
+def _geodesic_angle(matrix_0, matrix_1, degrees):
+    """Rotation angle theta of Q = matrix_0^T matrix_1 for rotation matrices of shape (..., 3, 3), as
+    atan2(sin theta, cos theta) with sin theta = |Q - Q^T|_F / (2 sqrt 2) and cos theta = (tr Q - 1) / 2.
+    arccos((tr Q - 1) / 2) alone loses half the digits near 0; the antisymmetric part keeps them, and identical
+    matrices give exactly 0 (Q is then symmetric)."""
+
+    q = np.swapaxes(matrix_0, -1, -2) @ matrix_1
+    sin_angle = np.linalg.norm(q - np.swapaxes(q, -1, -2), axis=(-2, -1)) / (2.0 * np.sqrt(2.0))
+    cos_angle = (np.trace(q, axis1=-2, axis2=-1) - 1.0) / 2.0
+    angle = np.arctan2(sin_angle, cos_angle)
+    return np.rad2deg(angle) if degrees else angle
 
 
 def rotation_geodesic_error(rotation_matrix_0, rotation_matrix_1, degrees=True):
-    """
-    Compute the geodesic distance between two 3D rotation matrices.
+    """Geodesic distance between two rotation matrices: the angle of the rotation that takes one to the other.
 
-    The inputs may be shape (3, 3) or batched shape (N, 3, 3).
-    """
+    The inputs may be shape (3, 3), giving a float, or batched shape (N, 3, 3), giving N distances. The distance
+    between R0 and R1 equals that between R0^T and R1^T, so either convention may be passed (both inputs the same)."""
 
     rotation_matrix_0 = np.asarray(rotation_matrix_0, dtype=np.float64)
     rotation_matrix_1 = np.asarray(rotation_matrix_1, dtype=np.float64)
@@ -58,25 +58,10 @@ def rotation_geodesic_error(rotation_matrix_0, rotation_matrix_1, degrees=True):
         raise ValueError('rotation_matrix_0 and rotation_matrix_1 must have the same shape.')
 
     if rotation_matrix_0.shape == (3, 3):
-        relative_rotation = rotation_matrix_0.T @ rotation_matrix_1
-        cos_angle = (np.trace(relative_rotation) - 1.0) / 2.0
-        cos_angle = np.clip(cos_angle, -1.0, 1.0)
-        angle = np.arccos(cos_angle)
-        if degrees:
-            angle = np.rad2deg(angle)
-        return float(angle)
+        return float(_geodesic_angle(rotation_matrix_0, rotation_matrix_1, degrees))
 
     if rotation_matrix_0.ndim == 3 and rotation_matrix_0.shape[1:] == (3, 3):
-        relative_rotation = np.matmul(
-            np.swapaxes(rotation_matrix_0, -1, -2),
-            rotation_matrix_1,
-        )
-        cos_angle = (np.trace(relative_rotation, axis1=-2, axis2=-1) - 1.0) / 2.0
-        cos_angle = np.clip(cos_angle, -1.0, 1.0)
-        angle = np.arccos(cos_angle)
-        if degrees:
-            angle = np.rad2deg(angle)
-        return angle
+        return _geodesic_angle(rotation_matrix_0, rotation_matrix_1, degrees)
 
     raise ValueError('rotation matrices must have shape (3, 3) or (N, 3, 3).')
 
@@ -89,29 +74,31 @@ def euler_geodesic_error(
     symmetry_side='right',
     sym_ops=None,
 ):
-    """
-    Compute the symmetry-aware geodesic error between two Euler-angle orientations.
+    """Symmetry-aware geodesic error between Euler-angle orientations (phi, theta, psi) [deg].
 
-    angles_0 and angles_1 may each be shape (3,) or (N, 3), with pairwise
-    comparison for batched input.
-    """
+    angles_0 and angles_1 are each (3,) or (N, 3) and broadcast against each other (pairwise for two (N, 3) arrays,
+    one pose against many for (3,) and (N, 3)). Two (3,) inputs give a float, otherwise N errors.
+
+    The error is the minimum over the symmetry operators S of the angle between M0 and the equivalent of M1, with
+    M = R^T from euler_to_rotation_matrix:
+        'right' (default): M1 S. S acts on the model, so this is the symmetry of the particle: poses related by it give
+            the same projection (for C4 about z, phi and phi - 90 are equivalent).
+        'left': S M1. S acts in the frame of the image (for C4 about z, psi and psi + 90 are equivalent).
+    sym_ops (M, 3, 3), if given, replaces the operators of `symmetry`."""
 
     angles_0 = np.asarray(angles_0, dtype=np.float64)
     angles_1 = np.asarray(angles_1, dtype=np.float64)
 
-    scalar_input = (angles_0.shape == (3,) and angles_1.shape == (3,))
+    for angles in (angles_0, angles_1):
+        if angles.ndim not in (1, 2) or angles.shape[-1] != 3:
+            raise ValueError('angles_0 and angles_1 must have shape (3,) or (N, 3).')
 
-    if scalar_input:
-        rotation_matrix_0 = euler_to_rotation_matrix(angles_0)
-        rotation_matrix_1 = euler_to_rotation_matrix(angles_1)
-    else:
-        if angles_0.shape != angles_1.shape:
-            raise ValueError('angles_0 and angles_1 must have the same shape.')
-        if angles_0.ndim != 2 or angles_0.shape[1] != 3:
-            raise ValueError('For batched input, angles_0 and angles_1 must have shape (N, 3).')
+    scalar_input = angles_0.ndim == 1 and angles_1.ndim == 1
 
-        rotation_matrix_0 = euler_to_rotation_matrix(angles_0)
-        rotation_matrix_1 = euler_to_rotation_matrix(angles_1)
+    try:
+        angles_0, angles_1 = np.broadcast_arrays(np.atleast_2d(angles_0), np.atleast_2d(angles_1))
+    except ValueError:
+        raise ValueError(f'angles_0 {angles_0.shape} and angles_1 {angles_1.shape} do not broadcast.') from None
 
     if sym_ops is None:
         sym_ops = point_group_symmetry_matrices(symmetry)
@@ -119,54 +106,21 @@ def euler_geodesic_error(
         sym_ops = np.asarray(sym_ops, dtype=np.float64)
 
     if sym_ops.ndim != 3 or sym_ops.shape[1:] != (3, 3):
-        raise ValueError('sym_ops must have shape (N, 3, 3).')
+        raise ValueError('sym_ops must have shape (M, 3, 3).')
 
     if symmetry_side not in ('right', 'left'):
         raise ValueError("symmetry_side must be either 'right' or 'left'.")
 
-    if scalar_input:
-        errors = []
-        for sym_op in sym_ops:
-            if symmetry_side == 'right':
-                equivalent_rotation_matrix_1 = rotation_matrix_1 @ sym_op
-            else:
-                equivalent_rotation_matrix_1 = sym_op @ rotation_matrix_1
-
-            errors.append(
-                rotation_geodesic_error(
-                    rotation_matrix_0,
-                    equivalent_rotation_matrix_1,
-                    degrees=degrees,
-                )
-            )
-
-        return float(np.min(errors))
-
-    # batched path: shape (N, M, 3, 3)
+    matrix_0 = euler_to_rotation_matrix(angles_0)[:, None, :, :]                    # (N, 1, 3, 3)
+    matrix_1 = euler_to_rotation_matrix(angles_1)[:, None, :, :]
     if symmetry_side == 'right':
-        equivalent_rotation_matrix_1 = np.matmul(
-            rotation_matrix_1[:, None, :, :],
-            sym_ops[None, :, :, :],
-        )
+        equivalent_matrix_1 = matrix_1 @ sym_ops[None, :, :, :]                     # (N, M, 3, 3)
     else:
-        equivalent_rotation_matrix_1 = np.matmul(
-            sym_ops[None, :, :, :],
-            rotation_matrix_1[:, None, :, :],
-        )
+        equivalent_matrix_1 = sym_ops[None, :, :, :] @ matrix_1
 
-    relative_rotation = np.matmul(
-        np.swapaxes(rotation_matrix_0[:, None, :, :], -1, -2),
-        equivalent_rotation_matrix_1,
-    )
+    errors = _geodesic_angle(matrix_0, equivalent_matrix_1, degrees).min(axis=1)
 
-    cos_angle = (np.trace(relative_rotation, axis1=-2, axis2=-1) - 1.0) / 2.0
-    cos_angle = np.clip(cos_angle, -1.0, 1.0)
-
-    errors = np.arccos(cos_angle)
-    if degrees:
-        errors = np.rad2deg(errors)
-
-    return np.min(errors, axis=1)
+    return float(errors[0]) if scalar_input else errors
 
 
 def filter_library_by_geodesic_distance(
@@ -178,35 +132,12 @@ def filter_library_by_geodesic_distance(
     sym_ops=None,
     degrees=True,
 ):
-    """
-    Return the subset of a pose library within a geodesic distance of a given pose.
-
-    Parameters
-    ----------
-    library : array-like, shape (N, 3)
-        Pose library of Euler angles [phi, theta, psi] in degrees.
-    pose : array-like, shape (3,)
-        Reference pose as Euler angles [phi, theta, psi] in degrees.
-    max_distance : float
-        Maximum symmetry-aware geodesic distance from `pose`. In degrees
-        unless `degrees=False`, in which case radians.
-    symmetry : str, optional
-        Point-group symmetry string (e.g. 'C1', 'C4', 'D2', 'O'). Default 'C1'.
-    symmetry_side : str, optional
-        Which side to apply symmetry operators — 'right' or 'left'. Default 'right'.
-    sym_ops : array-like, shape (M, 3, 3), optional
-        Pre-computed symmetry matrices. If provided, `symmetry` is ignored.
-    degrees : bool, optional
-        If True (default), `max_distance` and distances are in degrees.
-
-    Returns
-    -------
-    subset : np.ndarray, shape (K, 3)
-        Rows of `library` whose symmetry-aware geodesic distance to `pose`
-        is less than or equal to `max_distance`.
-    mask : np.ndarray of bool, shape (N,)
-        Boolean mask into `library` selecting the returned rows.
-    """
+    """(subset, mask): the poses of library (N, 3) whose symmetry-aware geodesic distance to pose (3,) is at most
+    max_distance, and the (N,) boolean mask that selects them. Poses are Euler angles (phi, theta, psi) [deg];
+    max_distance is in [deg], or [rad] with degrees=False. symmetry, symmetry_side, and sym_ops as in
+    euler_geodesic_error: the point group ('C1' by default, 'C4', 'D2', 'O', ...), the side its operators act on
+    ('right' by default, the symmetry of the particle), and precomputed operators (M, 3, 3) that replace those of
+    symmetry."""
 
     library = np.asarray(library, dtype=np.float64)
     pose = np.asarray(pose, dtype=np.float64)
@@ -221,14 +152,9 @@ def filter_library_by_geodesic_distance(
     else:
         sym_ops = np.asarray(sym_ops, dtype=np.float64)
 
-    # Broadcast: compare every library pose against the single reference pose.
-    # euler_geodesic_error batched path requires equal-length arrays, so we
-    # tile the reference pose to match the library length.
-    pose_tiled = np.tile(pose, (library.shape[0], 1))
-
     distances = euler_geodesic_error(
         library,
-        pose_tiled,
+        pose[None, :],
         symmetry=symmetry,
         degrees=degrees,
         symmetry_side=symmetry_side,
@@ -240,28 +166,9 @@ def filter_library_by_geodesic_distance(
 
 
 def point_group_symmetry_matrices(symmetry):
-    """
-    Return proper rotational point-group symmetry matrices.
-
-    Parameters
-    ----------
-    symmetry : str
-        Point-group symmetry string. Supported values are:
-
-            Cn, Dn, T, O, I
-
-    Returns
-    -------
-    sym_ops : np.ndarray
-        Array of shape (N, 3, 3), where N is the number of proper rotations
-        in the point group.
-
-        Cn has N operators.
-        Dn has 2N operators.
-        T has 12 operators.
-        O has 24 operators.
-        I has 60 operators.
-    """
+    """The proper rotations of a point group as (M, 3, 3) matrices, the identity first. symmetry (case ignored): 'Cn'
+    (n operators), 'Dn' (2n), 'T' (12), 'O' (24), or 'I' (60). The n-fold axis of Cn and Dn is z; the twofold axes of
+    Dn lie in the xy plane, the first along x."""
 
     symmetry = symmetry.upper()
 
@@ -317,11 +224,7 @@ def _dihedral_symmetry_matrices(n):
 
 
 def _tetrahedral_symmetry_matrices():
-    """
-    Proper rotational symmetry group of a tetrahedron.
-
-    This returns 12 rotations.
-    """
+    """Proper rotational symmetry group of a tetrahedron. Returns 12 rotations."""
 
     generators = [
         _axis_angle_matrix([1.0, 1.0, 1.0], 2.0 * np.pi / 3.0),
@@ -337,11 +240,7 @@ def _tetrahedral_symmetry_matrices():
 
 
 def _octahedral_symmetry_matrices():
-    """
-    Proper rotational symmetry group of a cube/octahedron.
-
-    This returns 24 rotations.
-    """
+    """Proper rotational symmetry group of a cube/octahedron. Returns 24 rotations."""
 
     generators = [
         _rotation_z(np.pi / 2.0),
@@ -357,14 +256,10 @@ def _octahedral_symmetry_matrices():
 
 
 def _icosahedral_symmetry_matrices():
-    """
-    Proper rotational symmetry group of an icosahedron.
-
-    This returns 60 rotations.
+    """Proper rotational symmetry group of an icosahedron. Returns 60 rotations.
 
     The construction uses the vertices of a conventional icosahedron and
-    finds all proper rotations that map the vertex set onto itself.
-    """
+    finds all proper rotations that map the vertex set onto itself."""
 
     golden_ratio = (1.0 + np.sqrt(5.0)) / 2.0
 
@@ -446,9 +341,7 @@ def _frame_from_two_vectors(vector_0, vector_1):
 
 
 def _close_rotation_group(generators, atol=1e-8):
-    """
-    Generate a finite rotation group from generator matrices.
-    """
+    """Generate a finite rotation group from generator matrices."""
 
     matrices = [np.eye(3, dtype=np.float64)]
 

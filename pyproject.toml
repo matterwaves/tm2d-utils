@@ -4,10 +4,10 @@ build-backend = "setuptools.build_meta"
 
 [project]
 name = "tm2d-utils"
-version = "0.2.0"
+version = "0.3.1"
 authors = [
-  { name="Shahar Sandhaus", email="shahar.sandhaus@berkeley.edu" },
   { name="Petar Petrov", email="ppetrov@berkeley.edu" },
+  { name="Shahar Sandhaus", email="shahar.sandhaus@berkeley.edu" },
 ]
 description = "Utilities for the tm2d library"
 readme = "README.md"
@@ -21,7 +21,7 @@ classifiers = [
 dependencies = [
     "setuptools>=59.0",
     "numpy",
-    "tm2d==0.4.0",
+    "tm2d>=0.5.1",
     "healpy",
     "tqdm",
     "pandas",

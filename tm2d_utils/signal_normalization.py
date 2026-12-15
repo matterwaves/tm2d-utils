@@ -26,6 +26,6 @@ def apply_normalization(image: Buff[v2], sum_buff: Buff[v2]):
     image[ind].x = (image[ind].x - sum_vec.x) / sum_vec.y
 
 def normalize_signal(signal: vd.Buffer):
-    sum_buff = calc_sums(signal) # The reduction returns a buffer with the result in the first value
+    sum_buff = calc_sums(signal) # the reduction returns a buffer with the result in the first value
     apply_normalization(signal, sum_buff)
 

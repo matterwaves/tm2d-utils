@@ -18,10 +18,7 @@ def radial_bins_linear(s_nyq: float, nfreq: int):
     return np.linspace(0.0, s_nyq, nfreq)
 
 def annulus_bins(srad: np.ndarray, srad_ax: np.ndarray):
-    """
-    Map each pixel's radius to a bin index for annulus averaging.
-    Bin edges are centered on srad_ax samples.
-    """
+    """Map each pixel's radius to a bin index for annulus averaging. Bin edges are centered on srad_ax samples."""
     nfreq = srad_ax.size
     s_nyq = srad_ax[-1] if nfreq == 1 else srad_ax[-1]
     # interior edges at midpoints, plus 0 and last+step for right edge
@@ -55,10 +52,7 @@ def azimuthal_average(arr2d: np.ndarray, nfreq: int = 512, pixel_size: float = N
     return srad_ax, avg1d, avg2d, srow, scol
 
 def raised_cosine_taper(srad: np.ndarray, s_nyq: float, r0_frac: float, r1_frac: float):
-    """
-    Low-frequency raised-cosine taper.
-    r0_frac, r1_frac are fractions of nyquist.
-    """
+    """Low-frequency raised-cosine taper. r0_frac, r1_frac are fractions of nyquist."""
     r0 = r0_frac * s_nyq
     r1 = r1_frac * s_nyq
     if r1 <= r0:
@@ -113,7 +107,7 @@ def apply_fourier_filt2d(im: np.ndarray, filt2d: np.ndarray):
     return im_filt
 
 def default_num_freq_bins(shape: tuple) -> int:
-    """Radial bins out to the corner of Fourier space, ~1 per Fourier-pixel spacing: (max(H, W)//2 + 1) * sqrt(2) + 1."""
+    """Radial bins out to corner of Fourier space, ~1 per Fourier-pixel spacing: (max(H, W)//2 + 1) * sqrt(2) + 1."""
     return int((max(shape) // 2 + 1) * np.sqrt(2) + 1)
 
 def radial_profile(arr2d: np.ndarray, srad: np.ndarray, nbins: int, valid: np.ndarray | None = None,
@@ -122,7 +116,8 @@ def radial_profile(arr2d: np.ndarray, srad: np.ndarray, nbins: int, valid: np.nd
 
     Each sample is split between its two nearest bins by linear interpolation ("splatting"), so every bin is a smooth
     weighted average rather than a hard annulus. Bins with less than min_weight total weight (too few samples, e.g.
-    near DC) are filled by interpolating between their neighbors instead of being left at 0. valid: mask of samples to use (e.g. exclude DC).
+    near DC) are filled by interpolating between their neighbors instead of being left at 0.
+    valid: mask of samples to use (e.g. exclude DC).
     Returns (radii, profile)."""
     srad = np.asarray(srad, float)
     v = np.asarray(arr2d, float)
@@ -191,15 +186,9 @@ def build_whitening_filter(
     mode: str = '1d',
     double_whiten: bool = False,
 ):
-    """
-    Construct a whitening filter from a psd.
-      mode:
-        - '1d' -> azimuthal average, then evaluate back on grid
-        - '2d' -> use full 2d psd as-is
-      double_whiten:
-        - False: 1/sqrt(psd)
-        - True: 1/psd
-    """
+    """Whitening filter on the fft2 grid of psd2d: 1/sqrt(P) (double_whiten=False) or 1/P (double_whiten=True),
+    times the low-frequency raised-cosine taper between r0_frac and r1_frac of Nyquist, with DC zeroed.
+    mode '1d': P is the azimuthal average of psd2d, evaluated back on the grid; '2d': P is psd2d as it is."""
     if image_pixel_size is None:
         print('Warning: image_pixel_size is None, defaulting to 1.0 (index units).')
         image_pixel_size = 1.0
@@ -228,10 +217,8 @@ def high_pass_filter_image(
     cuton_end: float,
     return_filter: bool = False,
 ):
-    """
-    High-pass filter an image in fourier space using a raised-cosine taper.
-    - cuton_start, cuton_end are in [1/A]
-    """
+    """High-pass filter an image in Fourier space with a raised-cosine taper that rises from 0 at cuton_start to 1
+    at cuton_end [1/A]."""
     hpf = get_hpf(im.shape, pixel_size, cuton_start, cuton_end)
     im_filt = apply_fourier_filt2d(im, hpf)
     return (im_filt, hpf) if return_filter else im_filt
@@ -243,10 +230,8 @@ def low_pass_filter_image(
     cuton_end: float,
     return_filter: bool = False,
 ):
-    """
-    Low-pass filter an image in fourier space using a raised-cosine taper.
-    - cuton_start, cuton_end are in [1/A]
-    """
+    """Low-pass filter an image in Fourier space with a raised-cosine taper that falls from 1 at cuton_start to 0
+    at cuton_end [1/A]."""
     lpf = get_lpf(im.shape, pixel_size, cuton_start, cuton_end)
     im_filt = apply_fourier_filt2d(im, lpf)
     return (im_filt, lpf) if return_filter else im_filt
@@ -263,10 +248,8 @@ def whiten_image(
     return_filter: bool = False,
     return_filter_only: bool = False,
 ):
-    """
-    Whiten an image in fourier space using either a 1d (azimuthally-averaged) or 2d psd.
-    - pixel_size=None gives index units (no physical scaling needed for averaging).
-    """
+    """Whiten an image in Fourier space with its own 1d (azimuthally averaged) or 2d PSD (build_whitening_filter).
+    pixel_size=None gives index units (no physical scaling is needed for the averaging)."""
     psd2d = get_psd2d(im)
     s_nyq = 0.5 / pixel_size if pixel_size is not None else 0.5
     filt2d = build_whitening_filter(
@@ -312,7 +295,7 @@ def whitening_weights(
     cuton_end: float = 0.0, # [1/A]; 0 = no taper
 ):
     """whitening_radial_weights evaluated on the rfft2 half-plane: (H, W//2+1), or (N, H, W//2+1) for a stack.
-    The 2-D form, for ComparatorCrossCorrelation(..., norm_method="lag_grid") or for combining with 2-D filters."""
+    The 2D form, for ComparatorCrossCorrelation(..., norm_method="lag_grid") or for combining with 2D filters."""
     im = np.asarray(im, dtype=float)
     rw = whitening_radial_weights(im, pixel_size, nfreq, eps, cuton_start, cuton_end)
     if im.ndim == 3:

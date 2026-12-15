@@ -1,17 +1,17 @@
 # tm2d-utils
 
-`tm2d-utils` holds the helper code that goes with [`tm2d`](https://github.com/sharhar/tm2d), a package for GPU-accelerated 2D template matching. `tm2d` contains the core algorithm. This package adds everything around it:
+`tm2d-utils` holds the helper code that goes with [`tm2d`](https://github.com/sharhar/tm2d), a package for 2D template matching in cryo-EM. `tm2d` contains the core algorithms (more information: [arXiv:2612.21127 [eess.SP]](https://arxiv.org/abs/2612.21127)). This package adds what surrounds a search:
 
-- loading structures and maps (PDB, MRC) and RELION sessions and star files;
-- preparing images: normalization, downsampling, whitening and filtering;
-- CTF presets and generation, and orientation sampling;
-- ready-made runners for pixel and parameter searches, plus result post-processing;
-- simulation and visualization helpers.
+- loading atomic models (PDB, mmCIF) and maps (MRC), RELION star files, and particle stacks from RELION jobs (`ParticleStack`);
+- converting RELION's CTF, pose and position conventions to tm2d's and back (`tm2d_utils.relion`);
+- preparing images (normalization, downsampling, and filtering) and whitening weights for tm2d's comparator;
+- CTF presets, orientation sampling, and symmetry-aware orientation errors;
+- detection statistics for the result maps (`tm2d_utils.detection`); SciPy is needed for p-value and GEV functions, and visualization helpers.
 
 ## Requirements
 
 - Python >= 3.10
-- `tm2d==0.4.0`, which in turn needs a working Vulkan/vkdispatch setup
+- `tm2d`, which needs a working Vulkan/vkdispatch setup
 
 All dependencies are listed in `pyproject.toml`.
 
