@@ -39,4 +39,5 @@ Issues = "https://github.com/matterwaves/tm2d-utils/issues"
 [tool.setuptools]
 packages = [
     "tm2d_utils",
+    "tm2d_utils.scripts",
 ]

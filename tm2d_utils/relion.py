@@ -14,8 +14,10 @@ def read_mrc(mrc_path):
         return mrc.data.copy()
 
 
-def read_starfile(star_fpath):
-    return starfile.read(star_fpath)
+def read_starfile(star_fpath, always_dict=False):
+    """The blocks of a STAR file: a DataFrame for a loop, a dict for key-value pairs. A file with one block gives that
+    block, unless always_dict=True, which gives {name: block} for any number of blocks."""
+    return starfile.read(star_fpath, always_dict=always_dict)
 
 
 class RelionWorkspace:
@@ -382,9 +384,142 @@ def position_to_relion(row, column):
     return {"rlnCoordinateX": float(column), "rlnCoordinateY": float(row), "rlnOriginXAngst": 0.0, "rlnOriginYAngst": 0.0}
 
 
-def write_star(star_fpath, optics, particles, overwrite=True):
-    """Write a RELION star file with data_optics and data_particles from two tables (DataFrames, or lists of dicts of
-    RELION labels as the functions above return). Read it back with read_starfile."""
+# Labels tm2d-utils writes beside RELION's (rln...): name -> (meaning, unit). Defocus, angles, coordinates and the
+# particles' phase shift are written with RELION's labels and conventions (rlnDefocusU, underfocus positive;
+# rlnAngleRot; rlnPhaseShift, the phase of the unscattered beam). Rules: one label, one meaning in every file that has
+# it; a value optimized by fitting ends in Fit, its bootstrap standard deviation in Error; values constant over a
+# micrograph are in the micrograph's row, not repeated per particle.
+TM_LABELS = {
+    # scores
+    "tmSnr": ("2DTM SNR of the full search: the score of the best template at that position, in units of the noise "
+              "std of the whitened data", ""),
+    "tmZscore": ("z of the full search: tmSnr standardized by the mean and std of all templates' scores there", ""),
+    "tmSnrNear": ("reference.star: the full search's SNR at the position of tmZscoreNear", ""),
+    "tmZscoreNear": ("reference.star: the largest z of the full search within the match distance of the particle", ""),
+    "tmSnrRescored": ("SNR of a particle rescored at its fixed pose (best within +-radius px): at the micrograph's "
+                      "optimum (rescore particles), at a grid point (rescore grid), or at the grid point nearest the "
+                      "calibration optimum (calibrate_pixel_b)", ""),
+    "tmSnrRescoredNominalPixel": ("tmSnrRescored at the nominal pixel size and the optimum's B factor", ""),
+    "tmSnrParticle": ("a particle's own largest rescored SNR along defocus, at the best setting", ""),
+    "tmMeanSnr": ("mean SNR over the particles (rescored)", ""),
+    "tmMeanSnrSelected": ("mean of tmSnrRescored over the selected particles", ""),
+    "tmMedianSnrSelected": ("median of tmSnrRescored over the selected particles", ""),
+    # search
+    "tmZscoreThreshold": ("z above which picks are kept (one expected false pick per micrograph in Gaussian noise "
+                          "by default)", ""),
+    "tmPickCount": ("number of picks", ""),
+    "tmScoredPositions": ("positions where the template lies inside the micrograph", ""),
+    "tmTemplateCount": ("templates searched (orientations x defocus planes)", ""),
+    "tmSearchSeconds": ("GPU time of the search", "s"),
+    # matching to reference particles (search_relion --reference)
+    "tmMatch": ("row of the reference file matched to the pick, -1 for none", ""),
+    "tmMatchDistance": ("distance from the pick to the nearest reference particle", "A"),
+    "tmMatchAngle": ("geodesic angle between the pick's and the matched particle's orientations, modulo the "
+                     "symmetry (NaN when not matched)", "deg"),
+    "tmMatchedPickCount": ("number of picks matched to a reference particle", ""),
+    "tmReferenceIndex": ("row of the reference particle in its file", ""),
+    "tmReferenceCount": ("reference particles on the micrograph", ""),
+    "tmReferenceInside": ("reference particles inside the scored area", ""),
+    "tmReferenceFound": ("reference particles inside the scored area with a pick within the match distance", ""),
+    "tmInside": ("1 if the reference particle lies inside the scored area", ""),
+    "tmFound": ("1 if a pick lies within the match distance of the reference particle", ""),
+    "tmPick": ("row of the micrograph's picks matched to the reference particle, -1 for none", ""),
+    # CTF and phase plate
+    "tmDefocus": ("defocus used, underfocus positive (the mean of rlnDefocusU and rlnDefocusV); in a rescore grid, "
+                  "the grid point", "A"),
+    "tmMicrographDefocus": ("the micrograph's defocus, as read (or --defocus)", "A"),
+    "tmDefocusFit": ("the defocus at the optimum of the mean rescored SNR", "A"),
+    "tmDefocusError": ("bootstrap standard deviation of tmDefocusFit", "A"),
+    "tmDefocusParticle": ("a particle's own best defocus along the rescore grid, at the best setting (much less "
+                          "precise than tmDefocusFit)", "A"),
+    "tmPhasePlate": ("where the phase acts: laser, dc or none", ""),
+    "tmPhaseShift": ("phase of the unscattered beam (RELION's meaning of rlnPhaseShift): the DC phase plate's plus "
+                     "the LPP's at its offset", "deg"),
+    "tmPhaseShiftFit": ("tmPhaseShift at the optimum", "deg"),
+    "tmPhaseShiftError": ("bootstrap standard deviation of tmPhaseShiftFit (when the dc phase is the refined axis)",
+                          "deg"),
+    "tmLppPeak": ("the LPP's peak phase, tm2d's lpp_phase_shift: the unscattered beam's phase at offset 0", "deg"),
+    "tmLppPeakFit": ("tmLppPeak at the optimum", "deg"),
+    "tmLppPeakError": ("bootstrap standard deviation of tmLppPeakFit", "deg"),
+    "tmLppOffset": ("the LPP's longitudinal offset, tm2d's lpp_long_offset; its sign is not in tmPhaseShift",
+                    "fringes"),
+    "tmLppOffsetFit": ("tmLppOffset at the optimum", "fringes"),
+    "tmLppOffsetError": ("bootstrap standard deviation of tmLppOffsetFit", "fringes"),
+    "tmBfactor": ("B factor of the CTF envelope exp(-B s^2 / 4)", "A^2"),
+    "tmBfactorFit": ("tmBfactor at the optimum", "A^2"),
+    "tmBfactorError": ("bootstrap standard deviation of tmBfactorFit", "A^2"),
+    "tmBfactorAtNominalPixel": ("best B factor at the nominal pixel size", "A^2"),
+    # pixel size
+    "tmPixelSize": ("pixel size used", "A"),
+    "tmPixelSizeFit": ("template pixel size at the calibration optimum", "A"),
+    "tmPixelSizeError": ("bootstrap standard deviation of tmPixelSizeFit", "A"),
+    "tmNominalPixelSize": ("the micrograph's nominal pixel size", "A"),
+    "tmPixelScale": ("template pixel size / nominal pixel size", ""),
+    "tmPixelScaleFit": ("tmPixelScale at the calibration optimum", ""),
+    "tmPixelScaleError": ("bootstrap standard deviation of tmPixelScaleFit", ""),
+    # rescore and calibration bookkeeping
+    "tmOptimumAtGridEdge": ("1 if the optimum is at the edge of the searched grid", ""),
+    "tmParticleIndex": ("row of the particle in data_particles of the same file", ""),
+    "tmParticleCount": ("number of particles scored", ""),
+    "tmSkippedCount": ("number of particles not scored (crop outside the micrograph)", ""),
+    "tmSelected": ("1 if the particle is in the selection whose mean SNR is maximized", ""),
+    "tmSelectedCount": ("number of selected particles", ""),
+    "tmMicrographCount": ("number of micrographs", ""),
+    "tmOptimize": ("calibrate_pixel_b --optimize: both, pixel or B", ""),
+    "tmRescoreSeconds": ("time of the rescoring of the micrograph", "s"),
+    # lpp_angle
+    "tmLppAngle": ("tm2d's lpp_angle: direction of the LPP's stripe, from +s_x toward +s_y", "deg"),
+    "tmLppAngleError": ("standard error of tmLppAngle from the per-image angles", "deg"),
+    "tmImageCount": ("number of images", ""),
+    "tmPowerSpectrumBox": ("tile size of the averaged power spectrum", "px"),
+    "tmFrequencyMin": ("lower end of the frequency band searched for the stripe", "1/A"),
+    "tmFrequencyMax": ("upper end of the frequency band searched for the stripe", "1/A"),
+    "tmStripHalfWidth": ("half-width of the strip averaged at each trial angle", "1/A"),
+}
+
+
+def write_star(star_fpath, optics=None, particles=None, overwrite=True, blocks=None):
+    """Write a STAR file: data_optics and data_particles from two tables (DataFrames, or lists of dicts of RELION labels
+    as the functions above return), then any further blocks: blocks = {name: table}, a table being a DataFrame or a
+    list of dicts or one dict. optics or particles None: that block is not written. Read it back with read_starfile.
+    Labels of tm2d-utils' own quantities are listed in TM_LABELS."""
     import pandas as pd
     as_df = lambda t: t if isinstance(t, pd.DataFrame) else pd.DataFrame(list(t) if not isinstance(t, dict) else [t])
-    starfile.write({"optics": as_df(optics), "particles": as_df(particles)}, star_fpath, overwrite=overwrite)
+    out = {}
+    if optics is not None:
+        out["optics"] = as_df(optics)
+    if particles is not None:
+        out["particles"] = as_df(particles)
+    for name, table in (blocks or {}).items():
+        out[name] = table if isinstance(table, (dict, pd.DataFrame)) else pd.DataFrame(list(table))
+    starfile.write(out, star_fpath, overwrite=overwrite)
+
+
+def particles_from_star(particles, pixel_size):
+    """Positions and orientations in tm2d's convention from a RELION particles table (a DataFrame or a list of dicts):
+    (positions (N, 2) [row, column] of the particle centers in the micrograph [px], with the origins applied, and
+    rotations (N, 3) (rot, tilt, psi) [deg])."""
+    rows = particles.to_dict("records") if hasattr(particles, "to_dict") else list(particles)
+    positions = np.array([position_from_relion(p, pixel_size) for p in rows], float).reshape(-1, 2)
+    rotations = np.array([pose_from_relion(p)[0] for p in rows], float).reshape(-1, 3)
+    return positions, rotations
+
+
+def particles_to_star(positions, rotations, micrograph_name=None, **columns):
+    """A RELION particles table (DataFrame) from tm2d positions (N, 2) [row, column, px] and rotations (N, 3)
+    (rot, tilt, psi) [deg], zero origins; micrograph_name and any further columns (one value, or one per particle;
+    RELION labels or those of TM_LABELS) are added."""
+    import pandas as pd
+    positions = np.asarray(positions, float).reshape(-1, 2)
+    rotations = np.asarray(rotations, float).reshape(-1, 3)
+    rows = [{**position_to_relion(y, x), **pose_to_relion(o)} for (y, x), o in zip(positions, rotations)]
+    for row in rows:
+        row.pop("rlnOriginXAngst"), row.pop("rlnOriginYAngst")           # pose_to_relion's shift is 0: keep one pair
+    df = pd.DataFrame(rows, columns=["rlnCoordinateX", "rlnCoordinateY", "rlnAngleRot", "rlnAngleTilt", "rlnAnglePsi"])
+    df["rlnOriginXAngst"] = 0.0
+    df["rlnOriginYAngst"] = 0.0
+    if micrograph_name is not None:
+        df.insert(0, "rlnMicrographName", micrograph_name)
+    for k, v in columns.items():
+        df[k] = v
+    return df

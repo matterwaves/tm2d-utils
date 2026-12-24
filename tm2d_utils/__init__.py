@@ -1,8 +1,9 @@
 from .file_loading import load_atoms_from_pdb, load_density_from_mrc, get_protein_radius
+from .file_loading import save_json, load_json, provenance
 
 from .signal_normalization import normalize_signal, calc_sums
 
-from .laser_phase_plate import get_ghost_spacing
+from .laser_phase_plate import dc_phase_from_offset, get_ghost_spacing, offset_from_dc_phase
 
 from .image_processing import normalize_image
 from .image_processing import downsample_image
@@ -19,6 +20,7 @@ from .particle_stack import get_dfs_from_session, read_stack_from_dfs, read_stac
 from .relion import RelionSession, RelionWorkspace, SessionConfig, make_session_config, read_mrc, read_starfile
 from .relion import ctf_from_relion, ctf_to_relion, pose_from_relion, pose_to_relion, position_from_relion, position_to_relion
 from .relion import defocus_from_relion, defocus_to_relion, insert_beam_tilt, remove_beam_tilt, write_star
+from .relion import particles_from_star, particles_to_star, TM_LABELS
 from .micrograph_time import add_micrograph_timestamps, fix_timestamp_in_path, get_micrograph_datetime, micrograph_timestamp_table
 
 from .ctf_presets import ctf_like_theia, ctf_like_krios, ctf_like_titan
@@ -42,9 +44,14 @@ from . import detection
 __all__ = (
     "load_atoms_from_pdb",
     "load_density_from_mrc",
+    "save_json",
+    "load_json",
+    "provenance",
     "normalize_signal",
     "calc_sums",
     "get_ghost_spacing",
+    "dc_phase_from_offset",
+    "offset_from_dc_phase",
     "get_protein_radius",
     "normalize_image",
     "downsample_image",
@@ -82,6 +89,9 @@ __all__ = (
     "insert_beam_tilt",
     "remove_beam_tilt",
     "write_star",
+    "particles_from_star",
+    "particles_to_star",
+    "TM_LABELS",
     "read_mrc",
     "make_session_config",
     "SessionConfig",

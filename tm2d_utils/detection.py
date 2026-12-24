@@ -10,6 +10,7 @@ threshold(): the Gaussian-noise threshold that allows `false_positives` false de
   neighboring orientations, it is conservative). For the per-parameter z of ResultsParam, which is the
   maximum over the pixels of one correlogram, N_c = the searched pixels of one parameter set.
 find_peaks(): greedy non-maximum suppression above a threshold within an exclusion radius, on whichever map is passed.
+match_particles(): detections matched to reference particles (e.g. RELION's) within a distance.
 local_maxima(), two_feature_pvalue(), pvalue_peaks(): the 2DTM p-value.
 gev_threshold(): Get empirical threshold by fitting a generalized extreme value distribution to the maxima of tiles
   of a map (the z-score is a studentized maximum over the search, a Gaussian is only approximate for it) and return
@@ -77,6 +78,32 @@ def find_peaks(score_map: np.ndarray, threshold: float, exclusion_radius: float 
         taken |= d2 < r2
     keep = np.array(keep, int)
     return cand[keep], vals[keep]
+
+
+def match_particles(positions: np.ndarray, reference: np.ndarray, max_distance: float):
+    """Match detections to reference particles (for example a RELION refinement's) by position.
+
+    positions (n, 2) and reference (m, 2) in the same units (say (row, col) [px]). Each detection is matched to its
+    nearest reference particle if that lies within max_distance; several detections may match the same particle.
+    Returns (match (n,) int, the index into reference or -1; distance (n,) to the nearest reference particle, matched
+    or not, NaN when reference is empty; found (m,) int, the first detection, in the order given, that matched each
+    reference particle, or -1)."""
+    p = np.asarray(positions, float).reshape(-1, 2)
+    r = np.asarray(reference, float).reshape(-1, 2)
+    match = -np.ones(len(p), int)
+    distance = np.full(len(p), np.nan)
+    found = -np.ones(len(r), int)
+    if len(p) == 0 or len(r) == 0:
+        return match, distance, found
+    d = np.hypot(p[:, None, 0] - r[None, :, 0], p[:, None, 1] - r[None, :, 1])          # (n, m)
+    nearest = d.argmin(1)
+    distance = d[np.arange(len(p)), nearest]
+    ok = distance <= max_distance
+    match[ok] = nearest[ok]
+    for i in np.flatnonzero(ok):
+        if found[nearest[i]] < 0:
+            found[nearest[i]] = i
+    return match, distance, found
 
 
 def gev_threshold(score_map: np.ndarray, false_positives: float = 1.0, tile: int = 16, mask: np.ndarray = None,

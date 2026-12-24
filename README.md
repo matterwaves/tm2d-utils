@@ -8,6 +8,8 @@
 - CTF presets, orientation sampling, and symmetry-aware orientation errors;
 - detection statistics for the result maps (`tm2d_utils.detection`); SciPy is needed for p-value and GEV functions, and visualization helpers.
 
+Some scripts are also available for estimating the LPP angle and running basic full-micrograph matching and per-particle/per-micrograph refinement.
+
 ## Requirements
 
 - Python >= 3.10
