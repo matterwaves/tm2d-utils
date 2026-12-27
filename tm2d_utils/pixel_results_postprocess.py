@@ -2,7 +2,7 @@ import numpy as np
 import tm2d
 
 def get_pixel_z_scores(results: tm2d.ResultsPixel):
-    # the per-pixel sums are weighted by the rotation weights (if any): divide by their total, not the count
+    # per-pixel sums are weighted by the rotation weights (if any): divide by their total, not the count
     mip = results.get_mip()
     count = results.get_total_weight()
     sum_cross = results.get_sum_cross()
